@@ -1,0 +1,4 @@
+# The generated files in proto/ were made with protobuf 7.35.1 / grpcio 1.85.4 and refuse older runtimes.
+grpcio>=1.85.4
+protobuf>=7.35.1,<8
+websockets>=13

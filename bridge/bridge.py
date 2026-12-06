@@ -1,0 +1,386 @@
+"""SC telemetry bridge (Stream Deck clients: deck.py + faces.py; MFD pages: raw frames).
+
+Reads Star Citizen's local telemetry stream (gRPC) and hands every frame to the MFD pages
+over a websocket as JSON. Pages send {"press": "<action name>"}; v2 presses the action's
+keyboard key into Star Citizen (only while SC is the window in front) and answers
+{"ack": action, "ok": bool, "why": "..."}. Keys come from SC's defaults, overridden by your
+actionmaps.xml (see keys.py). --dry-run logs presses without sending anything.
+
+Setup, once:
+    py -m pip install grpcio websockets
+Run (from this folder):
+    py bridge.py                 real game, 127.0.0.1:2942
+    py bridge.py --fake          synthetic frames, no game needed (for testing pages)
+Options:
+    --game 127.0.0.1:2942        where the game's telemetry server is
+    --port 8765                  websocket port the pages connect to (ws://127.0.0.1:8765)
+    --proto-dir PATH             folder with sc_telemetry_v1_pb2*.py (default: bridge\\proto)
+    --channel LIVE               which install's actionmaps.xml to read (LIVE / PTU)
+    --sc-dir PATH                Star Citizen install folder, if not the default
+                                 (C:\\Program Files\\Roberts Space Industries\\StarCitizen)
+    --actionmaps PATH            or point at an actionmaps.xml directly
+    --dry-run                    log key presses, don't send them
+    --record FILE                also write frames to FILE (JSON lines, 5 per second, aUEC balance removed)
+    --replay FILE                play a recording instead of the game (for working on pages without SC)
+    --speed N                    replay speed (default 1 = real time); --start SECONDS to skip ahead
+    --loop N                     replay only N seconds from --start, over and over (photo mode)
+    --freeze                     hold the single frame at --start (still photo mode)
+Stop with Ctrl+C.
+"""
+import argparse
+import asyncio
+import json
+import math
+import os
+import sys
+import time
+
+import deck
+import keys
+
+try:
+    from websockets.asyncio.server import serve          # websockets 13+
+except ImportError:                                       # older websockets
+    from websockets import serve
+
+VERSION = "0.3.2"
+
+clients = set()
+panels = set()                     # Stream Deck settings panels (catalog only, no frames)
+config = {"dry": False, "binds": {}}
+press_lock = asyncio.Lock()        # one keypress sequence at a time, so modifiers never overlap
+recorder = {"file": None, "last": 0.0, "every": 0.2, "n": 0}
+last_press = {}                    # action -> time; the same action twice within DEDUPE_S counts once
+DEDUPE_S = 0.25                    # (two open panel pages would otherwise both send every Cougar press)
+latest = {"status": "starting"}        # last message sent, so a page that connects late gets it at once
+stats = {"frames": 0, "since": time.time()}
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+async def broadcast(message):
+    global latest
+    latest = message
+    if clients:
+        data = json.dumps(message, separators=(",", ":"))
+        dead = []
+        for ws in clients:
+            try:
+                await ws.send(data)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            clients.discard(ws)
+    await deck.update(message)              # Stream Decks get rendered key faces, not frames
+
+
+async def announce_page(ws):
+    """Log an MFD page once it's clearly one: Stream Deck plugins and settings panels say hello first."""
+    await asyncio.sleep(1.0)
+    if ws in clients:
+        log(f"page connected ({len(clients)} open)")
+
+
+async def page_handler(ws, *_):
+    clients.add(ws)
+    asyncio.ensure_future(announce_page(ws))
+    try:
+        await ws.send(json.dumps(latest))
+        await page_messages(ws)
+    except Exception:
+        pass                                   # page closed/reloaded abruptly: nothing to report
+    finally:
+        if deck.is_deck(ws):
+            deck.remove(ws)
+        elif ws in panels:
+            panels.discard(ws)
+        else:
+            clients.discard(ws)
+            log(f"page disconnected ({len(clients)} open)")
+
+
+async def page_messages(ws):
+    async for raw in ws:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        if msg.get("hello") == "streamdeck":             # a Stream Deck plugin, not an MFD page
+            clients.discard(ws)
+            await deck.hello(ws, msg)
+        elif "catalog" in msg:                           # the Stream Deck settings panel asking what exists
+            clients.discard(ws)                          # (it doesn't want telemetry frames)
+            panels.add(ws)
+            await deck.catalog(ws)
+        elif await deck.message(ws, msg):
+            pass
+        elif "press" in msg:
+            await handle_press(ws, str(msg["press"]), msg.get("ctx"))
+
+
+def find_proto_dir(here):
+    """The bridge's own copy first (bridge\\proto), then the old reference-repo locations."""
+    for d in (os.path.join(here, "proto"),
+              os.path.join(here, "..", "_sc-telemetry-api-main"),
+              os.path.join(here, "..", "sc-telemetry-api-main")):
+        if os.path.exists(os.path.join(d, "sc_telemetry_v1_pb2.py")):
+            return d
+    return os.path.join(here, "proto")             # not found: load_proto() explains where it looked
+
+
+def load_proto(proto_dir):
+    """Import the generated schema modules, or return None with a readable message."""
+    sys.path.insert(0, os.path.abspath(proto_dir))
+    try:
+        import sc_telemetry_v1_pb2 as pb
+        import sc_telemetry_v1_pb2_grpc as pb_grpc
+    except ImportError:
+        log(f"can't find sc_telemetry_v1_pb2.py / _pb2_grpc.py in {os.path.abspath(proto_dir)}")
+        log("copy them into bridge\\proto (the default), or point --proto-dir at the folder that has them")
+        return None
+    return pb, pb_grpc
+
+
+def record(frame):
+    """Append a frame to the recording (throttled), without the aUEC balance."""
+    f = recorder["file"]
+    now = time.time()
+    has_events = bool(frame.get("events"))          # seat/spawn events live in a single frame: never skip those
+    if not f or (now - recorder["last"] < recorder["every"] and not has_events):
+        return
+    recorder["last"] = now
+    state = frame.get("actor", {}).get("state", {})
+    if "uec_balance" in state:
+        frame = json.loads(json.dumps(frame))
+        frame["actor"]["state"].pop("uec_balance", None)
+    f.write(json.dumps({"t": round(now, 2), "frame": frame}, separators=(",", ":")) + "\n")
+    recorder["n"] += 1
+    if recorder["n"] % 25 == 0:
+        f.flush()
+
+
+async def handle_press(ws, action, ctx=None):
+    now = time.monotonic()
+    if now - last_press.get(action, 0) < DEDUPE_S:
+        log(f"press {action}: duplicate within {int(DEDUPE_S * 1000)} ms, ignored")
+        return None
+    last_press[action] = now
+    if action.startswith("key:"):                 # custom keys from the Stream Deck settings panel
+        bind = keys.custom_bind(action)
+        if bind is None:
+            log(f"press {action}: those keys don't parse")
+            return False, "bad keys"
+    else:
+        bind = config["binds"].get(action)
+    if config["dry"]:
+        ok, why = False, "dry run"
+    elif not bind:
+        ok, why = False, "unknown action"
+    else:
+        async with press_lock:
+            ok, why = await asyncio.to_thread(keys.press, bind)
+    log(f"press {action}: {why}")
+    try:
+        reply = {"ack": action, "ok": ok, "why": why}
+        if ctx is not None:
+            reply["ctx"] = ctx                   # Stream Deck: which key to show OK / alert on
+        await ws.send(json.dumps(reply))
+    except Exception:
+        pass
+    return ok, why
+
+
+def action_catalog(binds):
+    """Game actions the Stream Deck settings panel can offer, with their current keyboard bind."""
+    out = []
+    for a in sorted(binds):
+        b = binds[a]
+        bound = keys.parse_combo(b["combo"]) is not None
+        name = a[2:] if a.startswith("v_") else a
+        out.append({"id": a, "name": name.replace("_", " "), "bound": bound,
+                    "keys": (b["combo"].upper() + (" (hold)" if b["mode"] == "hold" else "")) if bound else "unbound"})
+    return out
+
+
+async def game_loop(address, pb, pb_grpc):
+    import grpc
+    from google.protobuf.json_format import MessageToDict
+
+    said_waiting = False
+    while True:
+        try:
+            async with grpc.aio.insecure_channel(address) as channel:
+                try:
+                    await asyncio.wait_for(channel.channel_ready(), timeout=3)
+                except asyncio.TimeoutError:
+                    await broadcast({"status": "no-game", "note": f"nothing on {address}"})
+                    if not said_waiting:
+                        log(f"waiting for the game on {address} (start SC with telemetry on)")
+                        said_waiting = True
+                    continue
+                said_waiting = False
+                stub = pb_grpc.GameTelemetryServiceStub(channel)
+                call = stub.TelemetryStream(pb.TelemetryStreamRequest())
+                await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
+                log(f"connected to the game at {address}")
+                async for frame in call:
+                    stats["frames"] += 1
+                    d = MessageToDict(frame, preserving_proto_field_name=True)
+                    record(d)
+                    await broadcast({"status": "live", "t": time.time(), "frame": d})
+                log("the game ended the stream")
+        except Exception as e:
+            code = getattr(e, "code", lambda: None)()
+            why = code.name if code is not None else type(e).__name__
+            await broadcast({"status": "no-game", "note": why})
+            if why != "UNAVAILABLE":
+                log(f"stream error: {why}: {e}")
+        await asyncio.sleep(3)          # game not running / not spawned yet: try again
+
+
+async def fake_loop():
+    """Synthetic frames shaped like the real stream, enough to drive the pages."""
+    log("FAKE mode: synthetic frames, no game")
+    t0 = time.time()
+    while True:
+        t = (time.time() - t0) % 60
+        ralt = max(0.0, 300 * (1 - t / 35) ** 1.6) if t < 35 else (0.0 if t < 45 else (t - 45) * 20)
+        gear = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" if ralt < 120 else "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
+        dep = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_"
+        gear = dep + ("DEPLOYED" if ralt < 100 else "RETRACTED" if ralt > 140 else ("DEPLOYING" if t < 35 else "RETRACTING"))
+        ann = lambda s: "ANNUNCIATOR_STATE_" + s
+        frame = {   # same shape as a real 4.10 frame (see a capture from the 315p)
+            "vehicle": {"state": {
+                "name": "FAKE_315p_000000000000", "class_name": "FAKE_315p", "type": "VEHICLE_TYPE_SPACESHIP",
+                "lights_enabled": True,
+                "annunciators": {"pwr": ann("NOMINAL"), "wpn": ann("NOMINAL"), "thr": ann("NOMINAL"), "shld": ann("NOMINAL"),
+                                 "cool": ann("MINOR_ON" if int(t) % 20 < 5 else "NOMINAL"), "qdrv": ann("OFF"), "radr": ann("NOMINAL"),
+                                 "prox": ann("MINOR_ON" if 0 < ralt < 25 else "NOMINAL"), "hit": ann("NOMINAL"), "misl": ann("NOMINAL")},
+                "flight": {
+                    "state": {"is_landed": ralt == 0, "gear": gear},
+                    "settings": {"ifcs_coupled": {"enabled": True, "active": True}, "ifcs_esp": {"enabled": True},
+                                 "ifcs_gravity_compensation": {"enabled": True, "active": True},
+                                 "ifcs_proximity_assist": {"enabled": True}, "ifcs_stability": {"enabled": True, "active": True},
+                                 "ifcs_core": {"enabled": True, "active": True}},
+                    "instruments": {"speed": 4 + ralt / 8, "radar_altitude": ralt if ralt > 0 else 2.37,
+                                    "altitude": 3.4028235e38,
+                                    "vertical_speed_indicator": -8.0 if t < 35 else (0.0 if t < 45 else 18.0),
+                                    "heading": 0.0035},
+                },
+                "power": {"powerplants": True, "engines": True, "weapons": True, "coolers": True, "life_support": True,
+                          "sensors": True, "shield_generators": True, "shield_emitters": True},
+            }},
+            "weapons": {"settings": {"gimbals_locked": True},
+                        "weapons": [{"name": "FAKE_Repeater_S3_000000000001", "is_powered": True, "ready_to_fire": True,
+                                     "contained_in_preset": True}] * 2,
+                        "countermeasures": [{"type": "COUNTERMEASURE_TYPE_DECOY", "amount": 48},
+                                            {"type": "COUNTERMEASURE_TYPE_NOISE", "amount": 5}]},
+            "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED", "crew_role": "ACTOR_CREW_ROLE_PILOT"},
+                      "vitals": {"heart_rate": 60 + 2 * math.sin(t)}},
+        }
+        stats["frames"] += 1
+        frame["actor"]["state"]["uec_balance"] = "123"      # so the recorder's scrubbing gets exercised
+        record(frame)
+        await broadcast({"status": "live", "fake": True, "t": time.time(), "frame": frame})
+        await asyncio.sleep(0.05)
+
+
+async def replay_loop(path, speed, start, loop=0.0, freeze=False):
+    rows = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+    if not rows:
+        log(f"{path} is empty"); return
+    t0 = rows[0]["t"]
+    if freeze:                                      # photo mode: hold one frame
+        r = next((r for r in rows if r["t"] - t0 >= start), rows[-1])
+        rt = round(r["t"] - t0, 1)
+        log(f"FREEZE {path} at {int(rt // 60)}:{rt % 60:04.1f}")
+        while True:
+            stats["frames"] += 1
+            await broadcast({"status": "live", "replay": rt, "t": time.time(), "frame": r["frame"]})
+            await asyncio.sleep(0.1)
+    end = start + loop if loop > 0 else float("inf")
+    log(f"REPLAY {path}: {len(rows)} frames, {rows[-1]['t'] - t0:.0f} s, speed x{speed}, from {start:.0f} s"
+        + (f", looping {loop:g} s" if loop > 0 else ""))
+    first_start = start
+    while True:
+        prev = None
+        for r in rows:
+            rt = r["t"] - t0
+            if rt < start:
+                continue
+            if rt > end:
+                break
+            if prev is not None:
+                await asyncio.sleep(max(0.0, (rt - prev) / speed))
+            prev = rt
+            stats["frames"] += 1
+            await broadcast({"status": "live", "replay": round(rt, 1), "t": time.time(), "frame": r["frame"]})
+        if loop > 0:
+            start = first_start                     # photo loop: same few seconds again
+            continue
+        log("replay finished - starting again")
+        start = 0
+
+
+async def report():
+    while True:
+        await asyncio.sleep(10)
+        dt = time.time() - stats["since"]
+        if stats["frames"]:
+            log(f"{stats['frames'] / dt:.1f} frames/s, {len(clients)} page(s), {deck.count()} stream deck(s)")
+        stats.update(frames=0, since=time.time())
+
+
+async def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser(description=f"SC telemetry bridge {VERSION}")
+    ap.add_argument("--game", default="127.0.0.1:2942")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--proto-dir", default=None)    # default: bridge\proto (see find_proto_dir)
+    ap.add_argument("--fake", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--channel", default="LIVE")
+    ap.add_argument("--actionmaps", default=None)
+    ap.add_argument("--sc-dir", default=None)
+    ap.add_argument("--record", default=None)
+    ap.add_argument("--replay", default=None)
+    ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--loop", type=float, default=0.0)
+    ap.add_argument("--freeze", action="store_true")
+    args = ap.parse_args()
+    log(f"SC telemetry bridge {VERSION}")
+    if args.record:
+        recorder["file"] = open(args.record, "a", encoding="utf-8")
+        log(f"recording frames (5/s, no aUEC) to {os.path.abspath(args.record)}")
+
+    deck.log = log
+    deck.BRIDGE_VERSION = VERSION
+    deck.press_cb = handle_press
+    deck.catalog_actions = lambda: action_catalog(config["binds"])
+    deck.catalog_keynames = lambda: keys.KEY_NAMES
+    config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
+    config["binds"] = keys.load_binds(args.actionmaps or keys.default_actionmaps(args.channel, args.sc_dir), log)
+    keys.bind_report(config["binds"], log)
+    if args.dry_run:
+        log("DRY RUN: presses are logged, no keys are sent")
+
+    if not args.fake and not args.replay:
+        mods = load_proto(args.proto_dir or find_proto_dir(here))
+        if mods is None:
+            return
+
+    async with serve(page_handler, "127.0.0.1", args.port):
+        log(f"pages connect to ws://127.0.0.1:{args.port}")
+        source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
+                  else fake_loop() if args.fake else game_loop(args.game, *mods))
+        await asyncio.gather(source, report(), deck.ticker())
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

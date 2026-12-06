@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+bridge/.venv/
+bridge/recordings/
+build/
+dist/
+*.spec
+
+# Stream Deck plugin build output
+streamdeck/node_modules/
+streamdeck/dist/
+streamdeck/com.pinadesign.sctelemetry.sdPlugin/bin/plugin.js
+streamdeck/com.pinadesign.sctelemetry.sdPlugin/logs/
+
+# Tester package
+package/

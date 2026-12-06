@@ -1,0 +1,46 @@
+{
+	"Name": "SC Telemetry",
+	"Version": "0.3.0.0",
+	"Author": "pinadesign",
+	"Actions": [
+		{
+			"Name": "SC Key",
+			"UUID": "com.pinadesign.sctelemetry.key",
+			"Icon": "imgs/actions/key/icon",
+			"Tooltip": "Shows live Star Citizen telemetry and sends tap / hold actions, via the SC telemetry bridge.",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"SupportedInMultiActions": false,
+			"UserTitleEnabled": false,
+			"States": [
+				{
+					"Image": "imgs/actions/key/key",
+					"ShowTitle": false
+				}
+			],
+			"PropertyInspectorPath": "ui/sc-key.html"
+		}
+	],
+	"Category": "SC Telemetry",
+	"CategoryIcon": "imgs/plugin/category-icon",
+	"CodePath": "bin/plugin.js",
+	"Description": "Star Citizen telemetry on your Stream Deck, via the SC telemetry bridge.",
+	"Icon": "imgs/plugin/marketplace",
+	"SDKVersion": 3,
+	"Software": {
+		"MinimumVersion": "7.1"
+	},
+	"OS": [
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
+	],
+	"Nodejs": {
+		"Version": "24",
+		"Debug": "disabled"
+	},
+	"UUID": "com.pinadesign.sctelemetry"
+}

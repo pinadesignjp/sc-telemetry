@@ -1,0 +1,18 @@
+{
+  "name": "sc-telemetry-streamdeck",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "validate": "streamdeck validate com.pinadesign.sctelemetry.sdPlugin",
+    "pack": "npm run build && streamdeck pack com.pinadesign.sctelemetry.sdPlugin --output dist --force"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "^3.0.7"
+  },
+  "devDependencies": {
+    "@elgato/cli": "^1.10.6",
+    "esbuild": "^0.28.2"
+  },
+  "version": "0.3.0"
+}

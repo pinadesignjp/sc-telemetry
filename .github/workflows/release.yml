@@ -1,0 +1,87 @@
+# Builds the tester package on a Windows runner:
+#   - SC-Bridge.exe (PyInstaller, so testers need no Python)
+#   - the Stream Deck plugin (.streamDeckPlugin)
+#   - one zip with those, the .bat files, the profiles and the guides
+# Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
+# "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
+name: Build tester package
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build SC-Bridge.exe
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r bridge/requirements.txt pyinstaller
+          pyinstaller --onefile --console --name SC-Bridge `
+            --paths bridge --paths bridge/proto `
+            --hidden-import sc_telemetry_v1_pb2 --hidden-import sc_telemetry_v1_pb2_grpc `
+            --collect-submodules websockets `
+            bridge/bridge.py
+
+      - name: Check the exe starts and loads the telemetry schema
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/SC-Bridge.exe -ArgumentList "--dry-run" -PassThru `
+                 -RedirectStandardOutput exe-out.txt -RedirectStandardError exe-err.txt
+          Start-Sleep -Seconds 10
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content exe-out.txt, exe-err.txt
+          if (-not (Select-String -Path exe-out.txt -Pattern "pages connect to" -Quiet)) {
+            throw "SC-Bridge.exe did not start properly (see output above)"
+          }
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Build the Stream Deck plugin
+        working-directory: streamdeck
+        run: |
+          npm ci
+          npm run pack
+
+      - name: Assemble the zip
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $name = "SC-Telemetry-Deck-$ver"
+          $out = "package/$name"
+          New-Item -ItemType Directory -Force "$out/bridge", "$out/profiles" | Out-Null
+          Copy-Item dist/SC-Bridge.exe "$out/bridge/"
+          Copy-Item bridge/start-bridge.bat, bridge/start-bridge-demo.bat, bridge/record-session.bat "$out/bridge/"
+          Copy-Item streamdeck/dist/*.streamDeckPlugin "$out/"
+          Copy-Item enable-telemetry.bat, disable-telemetry.bat, README.md, TESTING.md "$out/"
+          Copy-Item profiles/* "$out/profiles/" -ErrorAction SilentlyContinue
+          Copy-Item docs "$out/docs" -Recurse -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$out" -DestinationPath "package/$name.zip"
+          "ZIP=package/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tester-package
+          path: ${{ env.ZIP }}
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: ${{ env.ZIP }}
+          prerelease: true
+          body: Tester build. See the README for setup and everyday use.
