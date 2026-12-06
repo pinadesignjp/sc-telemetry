@@ -5,12 +5,12 @@ deck next to you and tell us what was wrong, missing or hard to read.
 
 ## First run checklist
 
-1. `enable-telemetry.bat`, then restart the RSI Launcher completely.
-2. Install the plugin, import the starter layout (or set up a few keys yourself).
+1. Open `SC Telemetry.exe`. **Settings → Enable telemetry**, then restart the RSI Launcher completely.
+2. **Install plugin**, **Add profile** (or set up a few keys yourself).
 3. Put **one key on Shows: Alerts** — it tells you what's going on when other keys are dark.
-4. `bridge\start-bridge-demo.bat` first: the keys should move with made-up flight data. Close it.
-5. `bridge\start-bridge.bat`, start Star Citizen, spawn in. The Alerts key should go
-   BRIDGE OFFLINE → NO GAME → SPAWN IN → quiet.
+4. **DEMO** first: the keys should move with made-up flight data.
+5. **START**, start Star Citizen, spawn in. The Alerts key should go
+   BRIDGE OFFLINE → NO GAME → SPAWN IN → quiet, and the app's GAME light WAITING → SPAWN IN → LIVE.
 
 ## Things worth trying
 
@@ -23,8 +23,9 @@ deck next to you and tell us what was wrong, missing or hard to read.
 
 ## Recording a session (very helpful)
 
-Instead of `start-bridge.bat`, run **`bridge\record-session.bat`**. Play as usual; the telemetry is saved to
-`bridge\recordings\session-<date>-<time>.jsonl`. We can replay it exactly as it happened, which turns
+Press **RECORD** instead of START (or press it while the app runs). Play as usual; press **REC ● STOP**
+when you're done. The **Recordings** button opens the folder (`%APPDATA%\SC Telemetry\recordings`, files
+named `session-<date>-<time>.jsonl`). We can replay a recording exactly as it happened, which turns
 "the altitude key flickered at some point" into a fix.
 
 - Your aUEC balance is **not** saved. The file does contain ship names and in-game entity ids.
@@ -35,14 +36,12 @@ Instead of `start-bridge.bat`, run **`bridge\record-session.bat`**. Play as usua
 
 Open a GitHub **Issue** in this repo (or message the author) with:
 
-- **Versions:** the bridge window prints `SC telemetry bridge X.Y.Z` at the top; plugin version is in
-  Stream Deck app → Preferences → Plugins.
+- **Versions:** the app shows its version top right; plugin version is in Stream Deck app → Preferences → Plugins.
 - **What you did, what you expected, what happened.** A phone photo of the deck says a lot.
-- **The bridge window text** around the problem (select + copy, or a screenshot).
+- **The log** around the problem: **Full log** in the app opens `app.log` (copy the part around the problem).
 - **Your keyboard layout** if a key press did the wrong thing (US, JP, DE, FR…).
 - A recording, if you have one.
 
 ## Known issues
 
-- The starter layout's second GEAR key (row 1, column 7) is an unconfigured key — set it to something useful.
 - Plugin icons are placeholders.

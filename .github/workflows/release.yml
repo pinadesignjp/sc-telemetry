@@ -1,7 +1,7 @@
 # Builds the tester package on a Windows runner:
-#   - SC-Bridge.exe (PyInstaller, so testers need no Python)
+#   - SC Telemetry.exe, the app (PyInstaller, so testers need no Python; the bridge runs inside it)
 #   - the Stream Deck plugin (.streamDeckPlugin)
-#   - one zip with those, the .bat files, the profiles and the guides
+#   - one zip with those, the profiles and the guides (the .bat files stay in the repo for developers)
 # Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
 # "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
 name: Build tester package
@@ -24,28 +24,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build SC-Bridge.exe
+      - name: Build SC Telemetry.exe
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r bridge/requirements.txt pyinstaller
-          pyinstaller --onefile --console --name SC-Bridge `
+          pyinstaller --onefile --windowed --name "SC Telemetry" `
             --paths bridge --paths bridge/proto `
             --hidden-import sc_telemetry_v1_pb2 --hidden-import sc_telemetry_v1_pb2_grpc `
             --collect-submodules websockets `
-            bridge/bridge.py
+            bridge/app.py
 
-      - name: Check the exe starts and loads the telemetry schema
+      - name: Check the app starts the bridge and loads the telemetry schema
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/SC-Bridge.exe -ArgumentList "--dry-run" -PassThru `
-                 -RedirectStandardOutput exe-out.txt -RedirectStandardError exe-err.txt
-          Start-Sleep -Seconds 10
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          Get-Content exe-out.txt, exe-err.txt
-          if (-not (Select-String -Path exe-out.txt -Pattern "pages connect to" -Quiet)) {
-            throw "SC-Bridge.exe did not start properly (see output above)"
-          }
+          $p = Start-Process -FilePath "dist/SC Telemetry.exe" -ArgumentList "--selftest", "selftest.txt" -PassThru
+          $null = $p.Handle      # keep a handle open, or PowerShell can't read the exit code afterwards
+          if (-not $p.WaitForExit(90000)) { Stop-Process -Id $p.Id -Force; throw "self-test timed out" }
+          Get-Content selftest.txt -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "SC Telemetry.exe self-test failed (exit code $($p.ExitCode), see above)" }
 
       - uses: actions/setup-node@v5
         with:
@@ -61,13 +58,12 @@ jobs:
         shell: pwsh
         run: |
           $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
-          $name = "SC-Telemetry-Deck-$ver"
+          $name = "SC-Telemetry-$ver"
           $out = "package/$name"
-          New-Item -ItemType Directory -Force "$out/bridge", "$out/profiles" | Out-Null
-          Copy-Item dist/SC-Bridge.exe "$out/bridge/"
-          Copy-Item bridge/start-bridge.bat, bridge/start-bridge-demo.bat, bridge/record-session.bat "$out/bridge/"
+          New-Item -ItemType Directory -Force "$out/profiles" | Out-Null
+          Copy-Item "dist/SC Telemetry.exe" "$out/"
           Copy-Item streamdeck/dist/*.streamDeckPlugin "$out/"
-          Copy-Item enable-telemetry.bat, disable-telemetry.bat, README.md, TESTING.md "$out/"
+          Copy-Item README.md, TESTING.md "$out/"
           Copy-Item profiles/* "$out/profiles/" -ErrorAction SilentlyContinue
           Copy-Item docs "$out/docs" -Recurse -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out" -DestinationPath "package/$name.zip"

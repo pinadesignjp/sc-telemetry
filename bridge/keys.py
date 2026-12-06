@@ -112,7 +112,7 @@ def load_binds(actionmaps_path, log):
             log(f"could not read {actionmaps_path}: {e} (using defaults only)")
     else:
         log(f"no actionmaps.xml at {actionmaps_path} (using SC defaults only)")
-        log("  fine if you never changed a keyboard bind; if SC lives elsewhere, set SC_DIR in start-bridge.bat")
+        log("  fine if you never changed a keyboard bind; if SC lives elsewhere, set the Star Citizen folder in the app's Settings (or SC_DIR in start-bridge.bat)")
     return binds
 
 

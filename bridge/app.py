@@ -1,0 +1,580 @@
+"""SC Telemetry - the desktop app.
+
+One window instead of the .bat files: START / STOP / RECORD / DEMO, status lights, the Stream Deck
+module, the last few log lines and Settings. The bridge runs inside the app (see hub.py); the
+full log goes to app.log in the data folder (%APPDATA%\\SC Telemetry).
+
+    py app.py                 open the app
+    py app.py --minimized     open minimised (what "Start with Windows" uses)
+    py app.py --selftest FILE no window: start the bridge in demo mode, check frames arrive, write
+                              the result to FILE and exit (0 = fine). Used by the release build.
+"""
+import glob
+import json
+import os
+import queue
+import sys
+import threading
+import time
+import webbrowser
+import tkinter as tk
+from tkinter import filedialog, font as tkfont
+
+import bridge
+import hub as hubmod
+import keys
+import winsys
+
+APP_NAME = "SC Telemetry"
+PLUGIN_ID = "com.pinadesign.sctelemetry"
+LINKS = (("pinadesign.jp", "https://pinadesign.jp"),
+         ("github.com/pinadesignjp/sc-telemetry-deck", "https://github.com/pinadesignjp/sc-telemetry-deck"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+# where the plugin, the profile and the guides sit: next to the exe, or the repo while developing
+APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(HERE)
+
+# same colours as the Stream Deck keys (faces.py), on a slightly lifted black
+BG, PANEL, LINE = "#07090a", "#111614", "#1f2824"
+TEXT, LABEL, DIM, OFF = "#e6efe8", "#9fb8a4", "#6a7c6f", "#3a463c"
+GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
+
+DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False}
+LOG_LINES = 8
+
+
+# ------------------------------------------------------------------ settings and log file
+class Store:
+    def __init__(self):
+        self.dir = winsys.data_dir()
+        self.path = os.path.join(self.dir, "settings.json")
+        self.recordings = os.path.join(self.dir, "recordings")
+        self.settings = dict(DEFAULT_SETTINGS)
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.settings.update({k: v for k, v in json.load(f).items() if k in DEFAULT_SETTINGS})
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(self.settings, f, indent=2)
+
+
+class LogFile:
+    """app.log in the data folder; started fresh when it passes 1 MB."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "app.log")
+        self.lock = threading.Lock()
+        try:
+            if os.path.getsize(self.path) > 1_000_000:
+                os.replace(self.path, self.path + ".old")
+        except OSError:
+            pass
+
+    def write(self, line):
+        with self.lock:
+            try:
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+
+def find_files():
+    """The Stream Deck plugin and starter profile shipped with the app (None if not there)."""
+    plugin = (glob.glob(os.path.join(APP_DIR, "*.streamDeckPlugin"))
+              or glob.glob(os.path.join(APP_DIR, "streamdeck", "dist", "*.streamDeckPlugin")))
+    profiles = glob.glob(os.path.join(APP_DIR, "profiles", "*.streamDeckProfile"))
+    return (plugin[0] if plugin else None), (profiles[0] if profiles else None)
+
+
+def pick_font(root):
+    have = set(tkfont.families(root))
+    for name in ("Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI", "DejaVu Sans Condensed", "DejaVu Sans"):
+        if name in have:
+            return name
+    return "TkDefaultFont"
+
+
+# ------------------------------------------------------------------ widgets
+class Light(tk.Canvas):
+    def __init__(self, parent, size=12):
+        super().__init__(parent, width=size, height=size, bg=parent["bg"], highlightthickness=0)
+        self.dot = self.create_oval(1, 1, size - 1, size - 1, fill=OFF, outline="")
+
+    def set(self, colour):
+        self.itemconfigure(self.dot, fill=colour)
+
+
+def flat_button(parent, text, command, f, width=None, fg=TEXT, bg=PANEL):
+    b = tk.Button(parent, text=text, command=command, font=f, fg=fg, bg=bg, activebackground=LINE,
+                  activeforeground=TEXT, disabledforeground=OFF, relief="flat", bd=0, highlightthickness=1,
+                  highlightbackground=LINE, highlightcolor=LINE, padx=10, pady=6, cursor="hand2")
+    if width:
+        b.configure(width=width)
+    return b
+
+
+# ------------------------------------------------------------------ the window
+class App:
+    def __init__(self, root, minimized=False):
+        self.root = root
+        self.store = Store()
+        self.logfile = LogFile(self.store.dir)
+        self.lines = queue.Queue()
+        self.hub = hubmod.Hub()
+        self.busy = False                     # a stop/start is happening on a helper thread
+        bridge.log_sinks.append(self._on_log)
+
+        fam = pick_font(root)
+        self.f_title = tkfont.Font(family=fam, size=15, weight="bold")
+        self.f_big = tkfont.Font(family=fam, size=12, weight="bold")
+        self.f = tkfont.Font(family=fam, size=10)
+        self.f_small = tkfont.Font(family=fam, size=9)
+        self.f_mono = tkfont.Font(family="Consolas" if "Consolas" in tkfont.families(root) else "TkFixedFont", size=9)
+
+        root.title(APP_NAME)
+        root.configure(bg=BG)
+        root.minsize(560, 0)
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+        self._build()
+        self._log_line(f"{APP_NAME} {bridge.VERSION} - data folder {self.store.dir}")
+        if minimized:
+            root.iconify()
+        if self.store.settings.get("autostart_bridge"):
+            root.after(300, self.start_game)
+        root.after(200, self._tick)
+
+    # ---------------------------------------------------------------- layout
+    def _section(self, title):
+        frame = tk.Frame(self.root, bg=BG)
+        frame.pack(fill="x", padx=14, pady=(10, 0))
+        if title:
+            tk.Label(frame, text=title, font=self.f_small, fg=LABEL, bg=BG).pack(anchor="w")
+        return frame
+
+    def _build(self):
+        head = tk.Frame(self.root, bg=BG)
+        head.pack(fill="x", padx=14, pady=(12, 0))
+        tk.Label(head, text="SC TELEMETRY", font=self.f_title, fg=TEXT, bg=BG).pack(side="left")
+        tk.Label(head, text="by pinadesign", font=self.f_small, fg=DIM, bg=BG).pack(side="left", padx=(8, 0), pady=(7, 0))
+        tk.Label(head, text=f"v{bridge.VERSION}", font=self.f_small, fg=DIM, bg=BG).pack(side="right", pady=(6, 0))
+
+        # status row: Hub / Game / frames
+        row = tk.Frame(self._section(None), bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        row.pack(fill="x")
+        self.status = {}
+        for name in ("BRIDGE", "GAME", "FRAMES"):
+            cell = tk.Frame(row, bg=PANEL)
+            cell.pack(side="left", expand=True, fill="x", padx=10, pady=8)
+            top = tk.Frame(cell, bg=PANEL)
+            top.pack(anchor="w")
+            light = Light(top)
+            light.pack(side="left", padx=(0, 6))
+            tk.Label(top, text=name, font=self.f_small, fg=LABEL, bg=PANEL).pack(side="left")
+            value = tk.Label(cell, text="-", font=self.f_big, fg=TEXT, bg=PANEL, anchor="w")
+            value.pack(anchor="w")
+            self.status[name] = (light, value)
+
+        # START / STOP / RECORD / DEMO
+        bar = tk.Frame(self._section(None), bg=BG)
+        bar.pack(fill="x")
+        self.b_start = flat_button(bar, "START", self.start_game, self.f_big, fg=GREEN)
+        self.b_stop = flat_button(bar, "STOP", self.stop, self.f_big)
+        self.b_record = flat_button(bar, "RECORD", self.record, self.f_big, fg=RED)
+        self.b_demo = flat_button(bar, "DEMO", self.start_demo, self.f_big, fg=AMBER)
+        for i, b in enumerate((self.b_start, self.b_stop, self.b_record, self.b_demo)):
+            b.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 6, 0))
+            bar.grid_columnconfigure(i, weight=1, uniform="b")
+        self.hint = tk.Label(self._section(None), text="", font=self.f_small, fg=DIM, bg=BG, anchor="w",
+                             justify="left", wraplength=490)
+        self.hint.pack(fill="x")
+
+        # modules
+        mods = self._section("MODULES")
+        deck_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        deck_row.pack(fill="x", pady=(4, 0))
+        self.deck_light = Light(deck_row)
+        self.deck_light.pack(side="left", padx=(10, 8), pady=10)
+        text = tk.Frame(deck_row, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(text, text="Stream Deck", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        self.deck_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
+                                   wraplength=300)
+        self.deck_state.pack(anchor="w")
+        self.plugin_file, self.profile_file = find_files()
+        self.b_profile = flat_button(deck_row, "Add profile", self.add_profile, self.f_small)
+        self.b_plugin = flat_button(deck_row, "Install plugin", self.install_plugin, self.f_small)
+        self.b_profile.pack(side="right", padx=(4, 10))
+        self.b_plugin.pack(side="right")
+        if not self.profile_file:
+            self.b_profile.configure(state="disabled")
+        if not self.plugin_file:
+            self.b_plugin.configure(state="disabled")
+
+        # last log lines
+        logf = self._section("LOG")
+        self.log = tk.Text(logf, height=LOG_LINES, font=self.f_mono, fg=LABEL, bg=PANEL, relief="flat",
+                           highlightthickness=1, highlightbackground=LINE, wrap="none", padx=8, pady=6)
+        self.log.pack(fill="x", pady=(4, 0))
+        self.log.configure(state="disabled")
+
+        # bottom
+        foot = tk.Frame(self.root, bg=BG)
+        foot.pack(fill="x", padx=14, pady=12)
+        flat_button(foot, "Settings", self.open_settings, self.f).pack(side="left")
+        flat_button(foot, "Recordings", self.open_recordings, self.f).pack(side="left", padx=6)
+        flat_button(foot, "Full log", lambda: winsys.open_path(self.logfile.path), self.f).pack(side="left")
+        flat_button(foot, "Info", lambda: Info(self), self.f).pack(side="right")
+
+    # ---------------------------------------------------------------- log
+    def _on_log(self, line):                      # any thread
+        self.logfile.write(line)
+        self.lines.put(line)
+
+    def _log_line(self, msg):
+        self._on_log(f"{time.strftime('%H:%M:%S')} {msg}")
+
+    def _drain_log(self):
+        new = []
+        while True:
+            try:
+                new.append(self.lines.get_nowait())
+            except queue.Empty:
+                break
+        # the startup list of every key bind is long and only useful in the full log
+        new = [l for l in new if not l[9:].startswith("  ")]
+        if not new:
+            return
+        self.log.configure(state="normal")
+        self.log.insert("end", "\n".join(new) + "\n")
+        extra = int(self.log.index("end-1c").split(".")[0]) - LOG_LINES - 1
+        if extra > 0:
+            self.log.delete("1.0", f"{extra + 1}.0")
+        self.log.configure(state="disabled")
+        self.log.see("end")
+
+    # ---------------------------------------------------------------- actions
+    def _argv(self, demo=False, record=None):
+        if demo:
+            return ["--fake"]
+        s = self.store.settings
+        argv = ["--sc-dir", s["sc_dir"], "--channel", s["channel"]]
+        if record:
+            argv += ["--record", record]
+        return argv
+
+    def _new_recording(self):
+        return os.path.join(self.store.recordings, f"session-{time.strftime('%Y%m%d-%H%M%S')}.jsonl")
+
+    def _restart(self, argv):
+        """Stop whatever runs (helper thread, the stop can take a second), then start with argv."""
+        if self.busy:
+            return
+        self.busy = True
+
+        def work():
+            try:
+                self.hub.stop()
+                if argv is not None:
+                    self.hub.start(argv)
+            finally:
+                self.busy = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def start_game(self):
+        if self.hub.running and bridge.hub["mode"] == "game":
+            return
+        self._restart(self._argv())
+
+    def start_demo(self):
+        if self.hub.running and bridge.hub["mode"] == "demo":
+            return
+        self._restart(self._argv(demo=True))
+
+    def stop(self):
+        self._restart(None)
+
+    def record(self):
+        if self.hub.running and bridge.hub["mode"] == "game":
+            if bridge.hub["recording"]:
+                self.hub.call(bridge.stop_recording)
+            else:
+                self.hub.call(bridge.start_recording, self._new_recording())
+        elif not self.hub.running:
+            self._restart(self._argv(record=self._new_recording()))
+
+    def install_plugin(self):
+        self._log_line("opening the plugin file - the Stream Deck app asks to install it")
+        winsys.open_path(self.plugin_file)
+
+    def add_profile(self):
+        self._log_line("opening the starter profile - the Stream Deck app adds it to its profiles")
+        winsys.open_path(self.profile_file)
+
+    def open_recordings(self):
+        os.makedirs(self.store.recordings, exist_ok=True)
+        winsys.open_path(self.store.recordings)
+
+    def open_settings(self):
+        Settings(self)
+
+    def quit(self):
+        self.root.withdraw()                       # looks closed at once; the bridge needs a moment
+        self.hub.stop()
+        self.root.destroy()
+
+    # ---------------------------------------------------------------- status
+    def _tick(self):
+        self._drain_log()
+        h, running = bridge.hub, self.hub.running
+        light, value = self.status["BRIDGE"]
+        if self.busy:
+            light.set(AMBER); value.configure(text="...")
+        elif running:
+            light.set(GREEN if h["mode"] == "game" else AMBER)
+            value.configure(text={"game": "RUNNING", "demo": "DEMO", "replay": "REPLAY"}.get(h["mode"], "STARTING"))
+        else:
+            light.set(RED if h["error"] else OFF); value.configure(text="ERROR" if h["error"] else "STOPPED")
+
+        light, value = self.status["GAME"]
+        if running and h["mode"] == "game":
+            state = {"live": (GREEN, "LIVE"), "connected": (AMBER, "SPAWN IN"), "no-game": (AMBER, "WAITING")}
+            c, t = state.get(h["game"], (AMBER, "WAITING"))
+            light.set(c); value.configure(text=t)
+        else:
+            light.set(OFF); value.configure(text="DEMO DATA" if running and h["mode"] == "demo" else "-")
+
+        light, value = self.status["FRAMES"]
+        live = running and h["fps"] > 0.5
+        light.set(GREEN if live else OFF)
+        value.configure(text=f"{h['fps']:.0f} /s" if running else "-")
+
+        recording = running and h["recording"]
+        self.b_record.configure(text="REC ● STOP" if recording else "RECORD",
+                                state="normal" if (not running or h["mode"] == "game") and not self.busy else "disabled")
+        self.b_stop.configure(state="normal" if running and not self.busy else "disabled")
+        self.b_start.configure(state="disabled" if self.busy or (running and h["mode"] == "game") else "normal")
+        self.b_demo.configure(state="disabled" if self.busy or (running and h["mode"] == "demo") else "normal")
+        self.hint.configure(text=self._hint(running, h), fg=RED if (h["error"] and not running) else DIM)
+
+        installed = winsys.streamdeck_plugin_installed(PLUGIN_ID)
+        if running and h["decks"]:
+            self.deck_light.set(GREEN)
+            self.deck_state.configure(text=f"{h['decks']} Stream Deck plugin connection(s)" if h["decks"] > 1
+                                      else "Stream Deck connected")
+        elif installed is False:
+            self.deck_light.set(AMBER)
+            self.deck_state.configure(text="plugin not installed - click Install plugin")
+        elif running:
+            self.deck_light.set(AMBER)
+            self.deck_state.configure(text="waiting for the Stream Deck app (is it running, with an SC key on the deck?)")
+        else:
+            self.deck_light.set(OFF)
+            self.deck_state.configure(text="press START or DEMO")
+        self.root.after(250, self._tick)
+
+    def _hint(self, running, h):
+        if self.busy:
+            return "stopping / starting..."
+        if not running:
+            if h["error"]:
+                return f"Couldn't start: {h['error']}."
+            return "START for the game, DEMO for made-up flight data (no game needed, no keys pressed)."
+        if h["recording"]:
+            return f"Recording to {os.path.basename(h['recording'])} - press REC ● STOP to finish it."
+        if h["mode"] == "demo":
+            return "Demo data: the deck moves without the game. Keys don't press anything in demo mode."
+        if h["game"] == "no-game":
+            telem = winsys.telemetry_enabled()
+            if telem is False:
+                return "Telemetry is OFF for your Windows user: Settings → Enable telemetry, then restart the RSI Launcher."
+            return "Waiting for Star Citizen. Start the game; this can stay running."
+        if h["game"] == "connected":
+            return "Connected - data starts once you've spawned in."
+        return "Live. Keep this window open (or minimised) while you play."
+
+
+class Settings:
+    def __init__(self, app):
+        self.app = app
+        s = app.store.settings
+        w = self.w = tk.Toplevel(app.root, bg=BG)
+        w.title(f"{APP_NAME} - Settings")
+        w.transient(app.root)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+
+        def label(text, parent=w):
+            tk.Label(parent, text=text, font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+
+        label("STAR CITIZEN FOLDER (the one with LIVE / PTU in it)")
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14)
+        self.sc_dir = tk.StringVar(value=s["sc_dir"])
+        tk.Entry(row, textvariable=self.sc_dir, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
+                 highlightthickness=1, highlightbackground=LINE, width=52).pack(side="left", ipady=4)
+        flat_button(row, "Browse", self.browse, fs).pack(side="left", padx=(6, 0))
+
+        label("CHANNEL")
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14)
+        self.channel = tk.StringVar(value=s["channel"])
+        for ch in ("LIVE", "PTU"):
+            tk.Radiobutton(row, text=ch, value=ch, variable=self.channel, font=f, fg=TEXT, bg=BG, highlightthickness=0,
+                           selectcolor=PANEL, activebackground=BG, activeforeground=TEXT).pack(side="left", padx=(0, 12))
+
+        label("STARTING")
+        self.autostart = tk.BooleanVar(value=bool(s.get("autostart_bridge")))
+        self.with_windows = tk.BooleanVar(value=winsys.start_with_windows())
+        for text, var, ok in (("Start the bridge when the app opens", self.autostart, True),
+                              ("Start the app with Windows (minimised)", self.with_windows, winsys.IS_WINDOWS)):
+            tk.Checkbutton(w, text=text, variable=var, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
+                           activebackground=BG, activeforeground=TEXT, disabledforeground=OFF,
+                           state="normal" if ok else "disabled").pack(anchor="w", padx=10)
+
+        label("STAR CITIZEN TELEMETRY (a setting for your Windows user)")
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14)
+        self.telem = tk.Label(row, text="", font=f, fg=TEXT, bg=BG, width=18, anchor="w")
+        self.telem.pack(side="left")
+        self.b_on = flat_button(row, "Enable telemetry", lambda: self.telemetry(True), fs)
+        self.b_off = flat_button(row, "Disable", lambda: self.telemetry(False), fs)
+        self.b_on.pack(side="left")
+        self.b_off.pack(side="left", padx=6)
+        self.telem_note = tk.Label(w, text="", font=fs, fg=DIM, bg=BG, justify="left", wraplength=470)
+        self.telem_note.pack(anchor="w", padx=14, pady=(4, 0))
+        self._show_telemetry()
+
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+        self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG)
+        self.note.pack(side="left")
+
+    def browse(self):
+        d = filedialog.askdirectory(parent=self.w, initialdir=self.sc_dir.get() or "C:\\")
+        if d:
+            self.sc_dir.set(os.path.normpath(d))
+
+    def _show_telemetry(self, note=None):
+        on = winsys.telemetry_enabled()
+        if on is None:
+            self.telem.configure(text="(Windows only)", fg=DIM)
+            for b in (self.b_on, self.b_off):
+                b.configure(state="disabled")
+        else:
+            self.telem.configure(text="ON" if on else "OFF", fg=GREEN if on else AMBER)
+            self.b_on.configure(state="disabled" if on else "normal")
+            self.b_off.configure(state="normal" if on else "disabled")
+        self.telem_note.configure(text=note or "Star Citizen 4.x only sends telemetry when this is on. "
+                                               "Nothing else on your PC changes.")
+
+    def telemetry(self, on):
+        err = winsys.set_telemetry(on)
+        if err:
+            self._show_telemetry(f"Couldn't change it: {err}")
+            return
+        self.app._log_line(f"telemetry setting {'enabled' if on else 'removed'} for this Windows user")
+        self._show_telemetry("Done. Now QUIT the RSI Launcher completely (also from the tray icon) and start it "
+                             "again - a launcher that was already open won't see the change.")
+
+    def save(self):
+        s = self.app.store.settings
+        changed = (s["sc_dir"], s["channel"]) != (self.sc_dir.get().strip(), self.channel.get())
+        s.update(sc_dir=self.sc_dir.get().strip() or keys.SC_DIR_DEFAULT, channel=self.channel.get(),
+                 autostart_bridge=bool(self.autostart.get()))
+        try:
+            self.app.store.save()
+        except OSError as e:
+            self.note.configure(text=f"couldn't save: {e}", fg=RED)
+            return
+        if winsys.IS_WINDOWS and self.with_windows.get() != winsys.start_with_windows():
+            err = winsys.set_start_with_windows(self.with_windows.get())
+            if err:
+                self.note.configure(text=f"start with Windows: {err}", fg=RED)
+                return
+        if changed and self.app.hub.running and bridge.hub["mode"] == "game":
+            self.app._log_line("settings saved - restarting the bridge to use them")
+            self.app._restart(self.app._argv())
+        self.w.destroy()
+
+
+class Info:
+    """Credits, links and where the app keeps its files."""
+
+    def __init__(self, app):
+        w = tk.Toplevel(app.root, bg=BG)
+        w.title(f"{APP_NAME} - Info")
+        w.transient(app.root)
+        w.resizable(False, False)
+        pad = {"padx": 18, "anchor": "w"}
+
+        tk.Label(w, text="SC TELEMETRY", font=app.f_title, fg=TEXT, bg=BG).pack(pady=(16, 0), **pad)
+        tk.Label(w, text=f"version {bridge.VERSION}  ·  by pinadesign", font=app.f, fg=LABEL, bg=BG).pack(**pad)
+        tk.Label(w, text="Live Star Citizen telemetry on your Stream Deck.", font=app.f, fg=TEXT, bg=BG
+                 ).pack(pady=(12, 0), **pad)
+
+        links = tk.Frame(w, bg=BG)
+        links.pack(pady=(12, 0), **pad)
+        for text, url in LINKS:
+            link = tk.Label(links, text=text, font=app.f, fg=GREEN, bg=BG, cursor="hand2")
+            link.pack(anchor="w")
+            link.bind("<Button-1>", lambda _e, u=url: webbrowser.open(u))
+
+        notes = ("Built with AI assistance. The code was written with the help of Claude (Anthropic); design, "
+                 "decisions and testing on real hardware are the author's.\n\n"
+                 "Not affiliated with Cloud Imperium Games or Elgato. Star Citizen is a trademark of "
+                 "Cloud Imperium Games; Stream Deck is a trademark of Elgato.")
+        tk.Label(w, text=notes, font=app.f_small, fg=DIM, bg=BG, justify="left", wraplength=420
+                 ).pack(pady=(14, 0), **pad)
+        tk.Label(w, text=f"Settings, log and recordings: {app.store.dir}", font=app.f_small, fg=DIM, bg=BG,
+                 justify="left", wraplength=420).pack(pady=(10, 0), **pad)
+        flat_button(w, "Close", w.destroy, app.f).pack(anchor="e", padx=18, pady=16)
+
+
+# ------------------------------------------------------------------ self-test (release build)
+def selftest(out_path):
+    """Start the bridge in demo mode without a window, check frames flow, stop it, report."""
+    lines = []
+    bridge.log_sinks.append(lines.append)
+    h, ok = hubmod.Hub(), False
+    try:
+        mods = bridge.load_proto(bridge.find_proto_dir(HERE))
+        lines.append(f"schema loaded: {mods is not None}")
+        h.start(["--fake", "--port", "8799"])
+        for _ in range(50):
+            time.sleep(0.2)
+            if bridge.hub["fps"] > 5:
+                break
+        ok = mods is not None and bridge.hub["running"] and bridge.hub["fps"] > 5
+        lines.append(f"fps {bridge.hub['fps']:.1f}")
+    finally:
+        h.stop()
+        lines.append("SELFTEST " + ("OK" if ok else "FAILED"))
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    return 0 if ok else 1
+
+
+def main():
+    argv = sys.argv[1:]
+    if "--selftest" in argv:
+        i = argv.index("--selftest")
+        out = argv[i + 1] if i + 1 < len(argv) else "selftest.txt"
+        sys.exit(selftest(out))
+    if sys.platform == "win32":
+        try:                                         # sharp text on high-DPI screens
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    root = tk.Tk()
+    App(root, minimized="--minimized" in argv)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

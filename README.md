@@ -20,11 +20,11 @@ Star Citizen ──(local telemetry, 127.0.0.1:2942)──▶ SC Telemetry bridg
                                                           └──────── key presses ◀──────────────────┘
 ```
 
-- **The bridge** (`SC-Bridge.exe`, or `bridge.py`) reads the game's telemetry, decides what every key
+- **The app** (`SC Telemetry.exe`) runs the bridge: it reads the game's telemetry, decides what every key
   shows and presses keyboard keys into Star Citizen when you press a deck key — **only while Star
   Citizen is the window in front**.
 - **The plugin** adds one action to the Stream Deck app: **SC Key**. Every key on the deck is an SC Key
-  with its own settings. Without the bridge running, the keys stay dark.
+  with its own settings. Without the app running, the keys stay dark.
 - Everything stays on your PC. Nothing is sent anywhere.
 
 ## What you need
@@ -32,54 +32,59 @@ Star Citizen ──(local telemetry, 127.0.0.1:2942)──▶ SC Telemetry bridg
 - Windows 10 or 11
 - An Elgato Stream Deck (the starter layout is for the **XL**, 32 keys; the plugin works on any model)
 - **Stream Deck app 7.1 or newer**
-- Star Citizen **LIVE 4.x**, with telemetry switched on (step 2)
+- Star Citizen **LIVE 4.x**, with telemetry switched on (step 3)
 
 ## Install
 
 ### 1. Get the package
-Download the latest **SC-Telemetry-Deck-….zip** from this repo's **Releases** page and unzip it
-somewhere permanent, e.g. `Documents\SC-Telemetry-Deck`.
+Download the latest **SC-Telemetry-….zip** from this repo's **Releases** page and unzip it somewhere
+permanent, e.g. `Documents\SC-Telemetry`. Inside: **`SC Telemetry.exe`**, the Stream Deck plugin, the
+starter profile and these guides.
 
-### 2. Switch on Star Citizen's telemetry (once)
-Double-click **`enable-telemetry.bat`**. It sets one Windows setting for your user
-(`GRPC_CLIENT_SERVER_ENABLED=true`). Then **quit the RSI Launcher completely** — including the tray icon —
-and start it again. A launcher that was already open doesn't see the change.
-(`disable-telemetry.bat` undoes it.)
+### 2. Open the app
+Double-click **`SC Telemetry.exe`**.
 
-### 3. Install the plugin
-Double-click **`com.pinadesign.sctelemetry.streamDeckPlugin`**. The Stream Deck app installs it; you'll find
-**SC Telemetry → SC Key** in its action list. To check the version: Stream Deck app → Preferences → Plugins.
+![The SC Telemetry app](docs/images/app.png)
 
-### 4. Import the starter layout (optional)
-Double-click **`profiles\PD SC Streamdeck XL.streamDeckProfile`** and accept the import. It's a
-starting point — see [the layout](#the-starter-layout) below.
+Windows may warn about it because it isn't code-signed ("Windows protected your PC" → **More info → Run
+anyway**). Some antivirus tools also flag freshly built Python programs; it's a false positive, but only run
+builds from this repo's Releases. The app keeps its settings, log and recordings in `%APPDATA%\SC Telemetry`.
 
-### 5. Run the bridge
-Double-click **`bridge\start-bridge.bat`** and keep its window open while you play (closing it stops the
-bridge). Then start Star Citizen and spawn in.
+### 3. Switch on Star Citizen's telemetry (once)
+In the app: **Settings → Enable telemetry**. It sets one Windows setting for your user
+(`GRPC_CLIENT_SERVER_ENABLED=true`); nothing else changes. Then **quit the RSI Launcher completely** —
+including the tray icon — and start it again. A launcher that was already open doesn't see the change.
+**Disable** in the same place undoes it.
 
-Windows may warn about `SC-Bridge.exe` (it didn't on our test PC) because it isn't code-signed ("Windows protected your PC" →
-**More info → Run anyway**). Some antivirus tools also flag freshly built Python programs; it's a false
-positive, but only run builds from this repo's Releases.
+**Is Star Citizen installed somewhere else?** Set **Settings → Star Citizen folder** (the one that contains
+`LIVE`). The app only needs it to read your keyboard rebinds. PTU players: **Channel → PTU**.
 
-**Is SC installed somewhere else?** Open `start-bridge.bat` in Notepad and change `SC_DIR` to your Star
-Citizen folder (the one that contains `LIVE`). The bridge only needs it to read your keyboard rebinds.
+### 4. Install the plugin and the starter layout
+In the app's **Stream Deck** row: **Install plugin** (the Stream Deck app asks to install it; you'll find
+**SC Telemetry → SC Key** in its action list), then **Add profile** for the starter layout (optional — see
+[the layout](#the-starter-layout) below). Double-clicking the `.streamDeckPlugin` and
+`profiles\….streamDeckProfile` files does the same.
 
-**Try it without the game:** `bridge\start-bridge-demo.bat` plays made-up flight data so you can see
-the keys move. No keys are pressed in demo mode.
+### 5. Try it
+Press **DEMO**: made-up flight data, the keys should move. No keys are pressed in demo mode.
+Then press **START** and start Star Citizen.
 
 ## Everyday use
 
-Until the planned SC Telemetry app arrives, the routine is:
+1. Open **SC Telemetry** and press **START** — before or after starting Star Citizen, either works: the app
+   waits for the game and connects as soon as you've spawned (and again after a restart).
+2. Play. Leave the app open; minimising it is fine.
+3. When you're done, press **STOP** or just close the app.
 
-1. Double-click **`bridge\start-bridge.bat`** — before or after starting Star Citizen, either works: the
-   bridge waits for the game and connects as soon as you've spawned (and again after a restart).
-2. Play. Leave the bridge window open; minimising it is fine.
-3. When you're done, close the bridge window.
+The status row tells you where things are: **BRIDGE** (running / demo / stopped), **GAME** (waiting / spawn in
+/ live) and **FRAMES** per second. The line under the buttons says what to do next.
 
-**Desktop shortcut:** right-click `start-bridge.bat` → *Show more options* → *Send to* → *Desktop (create
-shortcut)*. To have it start minimised: right-click the new shortcut → *Properties* → *Run:* **Minimized**.
-Optional: rename it to "SC Telemetry Deck".
+**Less clicking:** in Settings, tick **Start the bridge when the app opens**, and **Start the app with
+Windows** if you like — it then opens minimised and ready when you sign in. A desktop shortcut works too:
+right-click `SC Telemetry.exe` → *Show more options* → *Send to* → *Desktop (create shortcut)*.
+
+**RECORD** starts the bridge with a recording, or starts/stops one while it runs — see
+[TESTING.md](TESTING.md). **Recordings** and **Full log** open those folders/files.
 
 ## Setting up keys
 
@@ -113,7 +118,7 @@ pick a Tap action for it. Matching actions for the common toggles:
 | ESP, G-safe, prox assist, speed limiter, gravity comp, stability | the matching *ifcs …* action | **none — give it a key in SC first** |
 
 Actions shown in **orange** in the Tap list have no keyboard key in your SC setup; pressing them
-gives **NOT BOUND**. Bind them in Star Citizen's keybinding options, then restart the bridge.
+gives **NOT BOUND**. Bind them in Star Citizen's keybinding options, then STOP and START the app.
 
 **Custom keys** — for anything not in the list (contact ATC, helmet, cargo…): choose *Custom keys…*,
 type the combo as SC's keybind files name keys (`lalt+n`, `rctrl+f5`, `np_1`…; modifiers are
@@ -133,14 +138,14 @@ and anything else that needs attention — one message at a time, most important
 
 | Alerts key | Meaning / what to do |
 |---|---|
-| **BRIDGE OFFLINE** | The bridge isn't running → start `start-bridge.bat` |
-| **UPDATE BRIDGE** | Plugin is newer than the bridge → use the bridge from the same release |
-| **NO GAME** | Bridge running, game not answering → SC not started, or telemetry not switched on (step 2, and restart the launcher) |
+| **BRIDGE OFFLINE** | The app isn't running, or is stopped → open SC Telemetry and press START |
+| **UPDATE BRIDGE** | Plugin is newer than the app → use the app and plugin from the same release |
+| **NO GAME** | App running, game not answering → SC not started, or telemetry not switched on (step 3, and restart the launcher) |
 | **SPAWN IN** | Game connected; telemetry only starts once you're spawned |
 | **SC NOT IN FRONT** | A key press was refused because Star Citizen wasn't the active window (click into the game) |
 | **NOT BOUND** | That action has no keyboard key in SC → bind it in SC, or use Custom keys |
 | **BAD KEYS** | A custom key combo the bridge can't read |
-| **DRY RUN** | Demo/replay mode: presses are only logged |
+| **DRY RUN** | DEMO (or replay) mode: presses are only logged |
 | **SINK RATE** | Descending fast close to the ground |
 | **LOW OXYGEN / LOW HEALTH / LOW FUEL** | Below 25 % (oxygen, health) or 10 % (hydrogen) |
 
@@ -172,20 +177,24 @@ QT FUEL shows "— —" on LIVE 4.x: the game doesn't send quantum fuel there ye
 
 ## Updating
 
-Download the new release zip, close the bridge window, replace the folder, double-click the new
-`.streamDeckPlugin`. Your keys and their settings stay — they live in the Stream Deck app.
-**Always use the bridge and plugin from the same release.**
+Download the new release zip, close the app, replace the folder, open the new `SC Telemetry.exe` and press
+**Install plugin** again. Your keys and their settings stay — they live in the Stream Deck app — and so do
+the app's settings. **Always use the app and plugin from the same release.**
+If you used *Start the app with Windows* and moved the folder, untick and tick it again in Settings.
 
 ## Running from source (developers)
 
-- **Bridge:** Python 3.10+. `bridge\start-bridge.bat` sets up `bridge\.venv` from `requirements.txt` on first
-  run when there's no `SC-Bridge.exe` next to it. Options: `python bridge.py --help`
-  (`--fake`, `--dry-run`, `--record FILE`, `--replay FILE`, `--sc-dir`, `--channel PTU`…).
+- **App and bridge:** Python 3.10+ with tkinter (the python.org installer has it). `pip install -r
+  bridge\requirements.txt`, then `py bridge\app.py` for the app. The bridge also runs on its own without a
+  window: `py bridge\bridge.py --help` (`--fake`, `--dry-run`, `--record FILE`, `--replay FILE`, `--sc-dir`,
+  `--channel PTU`…). The `.bat` files in the repo (`bridge\start-bridge.bat`, `start-bridge-demo.bat`,
+  `record-session.bat`, `enable-telemetry.bat`, `disable-telemetry.bat`) still work for that; the release zip
+  doesn't include them.
 - **Plugin:** Node.js 24. In `streamdeck\`: `npm ci`, then `npm run pack` → `streamdeck\dist\*.streamDeckPlugin`.
   The plugin is a thin client; key faces and logic live in `bridge\faces.py` and `bridge\deck.py`
   (protocol notes at the top of `deck.py`).
 - **Images** for this README live in `docs/images/` and are copied into the release zip.
-- **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC-Bridge.exe` and the plugin on Windows and attaches
+- **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and the plugin on Windows and attaches
   the tester zip to a Release. *Run workflow* on the Actions tab builds the same zip without releasing.
 - `bridge\proto\` holds the telemetry schema (recovered from the game client by the community) and the Python files
   generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.

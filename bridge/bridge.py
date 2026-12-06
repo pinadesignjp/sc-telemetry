@@ -26,6 +26,9 @@ Options:
     --loop N                     replay only N seconds from --start, over and over (photo mode)
     --freeze                     hold the single frame at --start (still photo mode)
 Stop with Ctrl+C.
+
+The SC Telemetry app (app.py) runs this same bridge inside its window: it calls
+parse_args() and run(), reads hub{} for its status lights and adds itself to log_sinks.
 """
 import argparse
 import asyncio
@@ -43,26 +46,65 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
 config = {"dry": False, "binds": {}}
-press_lock = asyncio.Lock()        # one keypress sequence at a time, so modifiers never overlap
+press_lock = None                  # asyncio.Lock, made in run(): one keypress sequence at a time
 recorder = {"file": None, "last": 0.0, "every": 0.2, "n": 0}
 last_press = {}                    # action -> time; the same action twice within DEDUPE_S counts once
 DEDUPE_S = 0.25                    # (two open panel pages would otherwise both send every Cougar press)
 latest = {"status": "starting"}        # last message sent, so a page that connects late gets it at once
-stats = {"frames": 0, "since": time.time()}
+stats = {"frames": 0, "since": time.time(), "total": 0}
+# what the app shows: running, mode (game / demo / replay), game (no-game / connected / live),
+# fps, pages, decks, recording (file or None), error (why the bridge couldn't start)
+hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
+       "recording": None, "error": None}
+log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
+
+
+def _count():
+    stats["frames"] += 1
+    stats["total"] += 1
 
 
 def log(msg):
-    print(time.strftime("%H:%M:%S"), msg, flush=True)
+    line = f"{time.strftime('%H:%M:%S')} {msg}"
+    if sys.stdout is not None:                  # a windowed exe has no console
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
+    for sink in list(log_sinks):
+        try:
+            sink(line)
+        except Exception:
+            pass
+
+
+def start_recording(path):
+    """Write frames to path from now on (also while running). Call on the bridge's own thread."""
+    stop_recording()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    recorder.update(file=open(path, "a", encoding="utf-8"), last=0.0, n=0)
+    hub["recording"] = os.path.abspath(path)
+    log(f"recording frames (5/s, no aUEC) to {hub['recording']}")
+
+
+def stop_recording():
+    f = recorder["file"]
+    if f:
+        recorder["file"] = None
+        f.close()
+        log(f"recording closed: {recorder['n']} frames in {hub['recording']}")
+    hub["recording"] = None
 
 
 async def broadcast(message):
     global latest
     latest = message
+    hub["game"] = message.get("status")
     if clients:
         data = json.dumps(message, separators=(",", ":"))
         dead = []
@@ -136,8 +178,8 @@ def load_proto(proto_dir):
     try:
         import sc_telemetry_v1_pb2 as pb
         import sc_telemetry_v1_pb2_grpc as pb_grpc
-    except ImportError:
-        log(f"can't find sc_telemetry_v1_pb2.py / _pb2_grpc.py in {os.path.abspath(proto_dir)}")
+    except ImportError as e:
+        log(f"can't load the telemetry schema from {os.path.abspath(proto_dir)} ({e})")
         log("copy them into bridge\\proto (the default), or point --proto-dir at the folder that has them")
         return None
     return pb, pb_grpc
@@ -226,7 +268,7 @@ async def game_loop(address, pb, pb_grpc):
                 await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
                 log(f"connected to the game at {address}")
                 async for frame in call:
-                    stats["frames"] += 1
+                    _count()
                     d = MessageToDict(frame, preserving_proto_field_name=True)
                     record(d)
                     await broadcast({"status": "live", "t": time.time(), "frame": d})
@@ -280,7 +322,7 @@ async def fake_loop():
             "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED", "crew_role": "ACTOR_CREW_ROLE_PILOT"},
                       "vitals": {"heart_rate": 60 + 2 * math.sin(t)}},
         }
-        stats["frames"] += 1
+        _count()
         frame["actor"]["state"]["uec_balance"] = "123"      # so the recorder's scrubbing gets exercised
         record(frame)
         await broadcast({"status": "live", "fake": True, "t": time.time(), "frame": frame})
@@ -297,7 +339,7 @@ async def replay_loop(path, speed, start, loop=0.0, freeze=False):
         rt = round(r["t"] - t0, 1)
         log(f"FREEZE {path} at {int(rt // 60)}:{rt % 60:04.1f}")
         while True:
-            stats["frames"] += 1
+            _count()
             await broadcast({"status": "live", "replay": rt, "t": time.time(), "frame": r["frame"]})
             await asyncio.sleep(0.1)
     end = start + loop if loop > 0 else float("inf")
@@ -315,7 +357,7 @@ async def replay_loop(path, speed, start, loop=0.0, freeze=False):
             if prev is not None:
                 await asyncio.sleep(max(0.0, (rt - prev) / speed))
             prev = rt
-            stats["frames"] += 1
+            _count()
             await broadcast({"status": "live", "replay": round(rt, 1), "t": time.time(), "frame": r["frame"]})
         if loop > 0:
             start = first_start                     # photo loop: same few seconds again
@@ -333,8 +375,17 @@ async def report():
         stats.update(frames=0, since=time.time())
 
 
-async def main():
-    here = os.path.dirname(os.path.abspath(__file__))
+async def status_loop():
+    """Keep hub{} current for the app (once a second; the log line above stays every 10 s)."""
+    last, since = stats["total"], time.time()
+    while True:
+        await asyncio.sleep(1)
+        now = time.time()
+        hub.update(fps=(stats["total"] - last) / max(0.001, now - since), pages=len(clients), decks=deck.count())
+        last, since = stats["total"], now
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=f"SC telemetry bridge {VERSION}")
     ap.add_argument("--game", default="127.0.0.1:2942")
     ap.add_argument("--port", type=int, default=8765)
@@ -350,11 +401,33 @@ async def main():
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--loop", type=float, default=0.0)
     ap.add_argument("--freeze", action="store_true")
-    args = ap.parse_args()
+    return ap.parse_args(argv)
+
+
+def _reset():
+    """Fresh state, so the app can STOP and START again in the same process."""
+    global press_lock, latest
+    press_lock = asyncio.Lock()
+    latest = {"status": "starting"}
+    clients.clear(); panels.clear(); last_press.clear()
+    stats.update(frames=0, since=time.time(), total=0)
+    hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
+    deck.state.update(latest={"status": "starting"}, failure=None)
+
+
+async def run(args):
+    """The whole bridge. Returns when cancelled (the app's STOP) or if it can't start."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    _reset()
     log(f"SC telemetry bridge {VERSION}")
-    if args.record:
-        recorder["file"] = open(args.record, "a", encoding="utf-8")
-        log(f"recording frames (5/s, no aUEC) to {os.path.abspath(args.record)}")
+    try:
+        await _run(args, here)
+    finally:
+        stop_recording()
+        hub.update(running=False, game=None, fps=0.0, pages=0, decks=0)
+
+
+async def _run(args, here):
 
     deck.log = log
     deck.BRIDGE_VERSION = VERSION
@@ -370,13 +443,30 @@ async def main():
     if not args.fake and not args.replay:
         mods = load_proto(args.proto_dir or find_proto_dir(here))
         if mods is None:
+            hub["error"] = "telemetry schema files missing"
             return
+    if args.record:                                  # only once the bridge can actually run
+        start_recording(args.record)
 
-    async with serve(page_handler, "127.0.0.1", args.port):
+    try:
+        server = serve(page_handler, "127.0.0.1", args.port)
+        await server.__aenter__()
+    except OSError:
+        hub["error"] = f"port {args.port} is in use"
+        log(f"can't open port {args.port}: another bridge (or the app) is already running - stop that one first")
+        return
+    try:
         log(f"pages connect to ws://127.0.0.1:{args.port}")
+        hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, *mods))
-        await asyncio.gather(source, report(), deck.ticker())
+        await asyncio.gather(source, report(), status_loop(), deck.ticker())
+    finally:
+        await server.__aexit__(None, None, None)
+
+
+async def main():
+    await run(parse_args())
 
 
 if __name__ == "__main__":
