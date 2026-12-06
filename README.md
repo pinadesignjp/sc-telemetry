@@ -168,6 +168,15 @@ The pressed key itself flashes white when the press went through, red when it di
 ✎ custom keys (`lalt+h`, `lalt+n`) from the author's own setup — check your binds and edit the key.
 QT FUEL shows "— —" on LIVE 4.x: the game doesn't send quantum fuel there yet.
 
+## Credits
+
+- **Telemetry schema:** `bridge/proto/sc_telemetry_v1.proto` comes from SpartanWolf723's unofficial research
+  into Star Citizen's gRPC telemetry: [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api).
+  This project wouldn't exist without it — thank you.
+- Star Citizen is a trademark of Cloud Imperium Games; Stream Deck is a trademark of Elgato. Game data and
+  names belong to their owners. Cloud Imperium Games hasn't published rules for the telemetry yet; if they
+  object to tools like this one, it comes down.
+
 ## Known limits (LIVE 4.x)
 
 - No quantum spool / jump state, no quantum fuel, no salvage/mining/turret modes, no helmet state in the
@@ -196,5 +205,5 @@ If you used *Start the app with Windows* and moved the folder, untick and tick i
 - **Images** for this README live in `docs/images/` and are copied into the release zip.
 - **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and the plugin on Windows and attaches
   the tester zip to a Release. *Run workflow* on the Actions tab builds the same zip without releasing.
-- `bridge\proto\` holds the telemetry schema (recovered from the game client by the community) and the Python files
+- `bridge\proto\` holds the telemetry schema (from [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api), see Credits) and the Python files
   generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.

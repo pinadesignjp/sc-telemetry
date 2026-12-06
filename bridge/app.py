@@ -524,7 +524,9 @@ class Info:
             link.pack(anchor="w")
             link.bind("<Button-1>", lambda _e, u=url: webbrowser.open(u))
 
-        notes = ("Built with AI assistance. The code was written with the help of Claude (Anthropic); design, "
+        notes = ("Telemetry schema from SpartanWolf723's unofficial research "
+                 "(github.com/SpartanWolf723/sc-telemetry-api) - thank you.\n\n"
+                 "Built with AI assistance. The code was written with the help of Claude (Anthropic); design, "
                  "decisions and testing on real hardware are the author's.\n\n"
                  "Not affiliated with Cloud Imperium Games or Elgato. Star Citizen is a trademark of "
                  "Cloud Imperium Games; Stream Deck is a trademark of Elgato.")
