@@ -1,10 +1,10 @@
-# Builds the tester package on a Windows runner:
-#   - SC Telemetry.exe, the app (PyInstaller, so testers need no Python; the bridge runs inside it)
+# Builds the release package on a Windows runner:
+#   - SC Telemetry.exe, the app (PyInstaller, so users need no Python; the bridge runs inside it)
 #   - the Stream Deck plugin (.streamDeckPlugin)
 #   - one zip with those, the profiles and the guides (the .bat files stay in the repo for developers)
 # Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
 # "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
-name: Build tester package
+name: Build release package
 
 on:
   push:
@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: tester-package
+          name: release-package
           path: ${{ env.ZIP }}
 
       - name: Publish the release
@@ -85,5 +85,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: ${{ env.ZIP }}
-          prerelease: true
-          body: Tester build. See the README for setup and everyday use.
+          prerelease: false
+          body: Download the zip below. Setup and everyday use are in the README.

@@ -28,7 +28,7 @@ import winsys
 APP_NAME = "SC Telemetry"
 PLUGIN_ID = "com.pinadesign.sctelemetry"
 LINKS = (("pinadesign.jp", "https://pinadesign.jp"),
-         ("github.com/pinadesignjp/sc-telemetry-deck", "https://github.com/pinadesignjp/sc-telemetry-deck"))
+         ("github.com/pinadesignjp/sc-telemetry", "https://github.com/pinadesignjp/sc-telemetry"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 # where the plugin, the profile and the guides sit: next to the exe, or the repo while developing
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(HERE)

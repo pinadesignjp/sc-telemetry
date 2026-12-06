@@ -1,7 +1,7 @@
-# Testing guide
+# Testing and reporting problems
 
-Thanks for testing! This is an early build: the most useful thing you can do is **play normally** with the
-deck next to you and tell us what was wrong, missing or hard to read.
+This is an early build: the most useful thing you can do is **play normally** with the deck next to you
+and report what was wrong, missing or hard to read.
 
 ## First run checklist
 
@@ -34,7 +34,7 @@ named `session-<date>-<time>.jsonl`). We can replay a recording exactly as it ha
 
 ## Reporting
 
-Open a GitHub **Issue** in this repo (or message the author) with:
+Open a [GitHub Issue](https://github.com/pinadesignjp/sc-telemetry/issues) with:
 
 - **Versions:** the app shows its version top right; plugin version is in Stream Deck app → Preferences → Plugins.
 - **What you did, what you expected, what happened.** A phone photo of the deck says a lot.

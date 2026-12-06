@@ -1,4 +1,4 @@
-# SC Telemetry Deck
+# SC Telemetry
 
 Live Star Citizen telemetry on an Elgato Stream Deck. Keys show your ship and character state
 (altitude, vertical speed, gear, lights, IFCS modes, fuel, oxygen, food & water…) and can press
@@ -6,8 +6,9 @@ game actions, with a single **Alerts** key that tells you when something needs a
 
 ![The starter layout on a Stream Deck XL during a flight](docs/images/deck.jpg)
 
-> **Early test build — private, for friends.** Expect rough edges and please report them
-> (see [TESTING.md](TESTING.md)). Not affiliated with Cloud Imperium Games or Elgato.
+> **Early fan project — free and open source (MIT), no warranty.** Expect rough edges; bugs and ideas go
+> to [GitHub Issues](https://github.com/pinadesignjp/sc-telemetry/issues) (see [TESTING.md](TESTING.md) for
+> what helps). Not affiliated with Cloud Imperium Games or Elgato.
 >
 > **Built with AI assistance.** The code was written with the help of Claude (Anthropic); design,
 > decisions and testing on real hardware (Stream Deck XL, Star Citizen LIVE 4.x) are the author's.
@@ -211,6 +212,6 @@ If you used *Start the app with Windows* and moved the folder, untick and tick i
   (protocol notes at the top of `deck.py`).
 - **Images** for this README live in `docs/images/` and are copied into the release zip.
 - **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and the plugin on Windows and attaches
-  the tester zip to a Release. *Run workflow* on the Actions tab builds the same zip without releasing.
+  the release zip to a Release. *Run workflow* on the Actions tab builds the same zip without releasing.
 - `bridge\proto\` holds the telemetry schema (from [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api), see Credits) and the Python files
   generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.
