@@ -54,6 +54,12 @@ jobs:
           npm ci
           npm run pack
 
+      - name: Collect third-party licence texts
+        shell: pwsh
+        run: |
+          python tools/third_party_licenses.py third-party-licenses.txt
+          if ((Get-Item third-party-licenses.txt).Length -lt 2000) { throw "licence collection looks empty" }
+
       - name: Assemble the zip
         shell: pwsh
         run: |
@@ -63,7 +69,7 @@ jobs:
           New-Item -ItemType Directory -Force "$out/profiles" | Out-Null
           Copy-Item "dist/SC Telemetry.exe" "$out/"
           Copy-Item streamdeck/dist/*.streamDeckPlugin "$out/"
-          Copy-Item README.md, TESTING.md "$out/"
+          Copy-Item README.md, TESTING.md, LICENSE, THIRD_PARTY_NOTICES.md, third-party-licenses.txt "$out/"
           Copy-Item profiles/* "$out/profiles/" -ErrorAction SilentlyContinue
           Copy-Item docs "$out/docs" -Recurse -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out" -DestinationPath "package/$name.zip"

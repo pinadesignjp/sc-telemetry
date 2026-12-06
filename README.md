@@ -177,6 +177,13 @@ QT FUEL shows "— —" on LIVE 4.x: the game doesn't send quantum fuel there ye
   names belong to their owners. Cloud Imperium Games hasn't published rules for the telemetry yet; if they
   object to tools like this one, it comes down.
 
+## Licence
+
+The code is **MIT** licensed — see [LICENSE](LICENSE). Not covered by it: the telemetry schema in
+`bridge/proto/` (SpartanWolf723's work, see Credits), the photo `docs/images/deck.jpg` (© pinadesign, all
+rights reserved — the other screenshots are CC BY 4.0) and the pinadesign name. Bundled third-party software
+keeps its own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the full texts in the release zip.
+
 ## Known limits (LIVE 4.x)
 
 - No quantum spool / jump state, no quantum fuel, no salvage/mining/turret modes, no helmet state in the

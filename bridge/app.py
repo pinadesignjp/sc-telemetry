@@ -528,6 +528,7 @@ class Info:
                  "(github.com/SpartanWolf723/sc-telemetry-api) - thank you.\n\n"
                  "Built with AI assistance. The code was written with the help of Claude (Anthropic); design, "
                  "decisions and testing on real hardware are the author's.\n\n"
+                 "MIT licence - see LICENSE and THIRD_PARTY_NOTICES.md next to the app.\n\n"
                  "Not affiliated with Cloud Imperium Games or Elgato. Star Citizen is a trademark of "
                  "Cloud Imperium Games; Stream Deck is a trademark of Elgato.")
         tk.Label(w, text=notes, font=app.f_small, fg=DIM, bg=BG, justify="left", wraplength=420
