@@ -12,14 +12,27 @@ Key settings (stored by Stream Deck, edited in the plugin's settings panel):
   tap    game action on a short press ("" = none), or custom keys "key:lalt+n" / "key:lalt+n@700" (ms held)
   hold   game action when held >= HOLD_S ("" = none; then tap fires on key down, no waiting)
 
-Protocol v2 (JSON over the MFD websocket, ws://127.0.0.1:8765):
+SC Icon keys (plugin 0.5+) show the user's own two images instead of a face we draw:
+  mode    "field": state follows an on/off field (state 1 = on, or off with invert); while gear / VTOL
+          moves, "transit" decides the icon ("old" keeps it, "target" shows where it's going) and
+          "transit_title" is shown over it
+          "toggle": state flips on every successful tap; holding flips it without pressing (resync)
+  field   the on/off field (faces.field_on), invert "1" swaps the states
+  tap / hold  as for SC Key (in toggle mode hold is the resync)
+  toggled the toggle state, saved by the plugin so it survives restarts
+SC Icon · transit keys ("icon3") have three images: 0 up / off, 1 moving, 2 down / on (gear, VTOL).
+
+Protocol v3 (JSON over the MFD websocket, ws://127.0.0.1:8765):
   plugin -> bridge  {"hello": "streamdeck", "v": 2, "plugin": "0.3.0"}
   bridge -> plugin  {"hello": "bridge", "v": 2, "bridge": "0.3.0"}   (v = the plugin's version if older)
-  plugin -> bridge  {"deck": "appear", "ctx": id, "settings": {...}, "coords": {...}}
+  plugin -> bridge  {"deck": "appear", "ctx": id, "settings": {...}, "coords": {...}, "kind": "key" | "icon" | "icon3"}
   plugin -> bridge  {"deck": "disappear", "ctx": id}
   plugin -> bridge  {"deck": "down" | "up", "ctx": id}
-  bridge -> plugin  {"deck": "face", "ctx": id, "svg": "<svg ...>"}
+  bridge -> plugin  {"deck": "face", "ctx": id, "svg": "<svg ...>"}          (SC Key)
+  bridge -> plugin  {"deck": "state", "ctx": id, "state": n, "title": ""}  (SC Icon / SC Icon · transit, v3;
+                    title = text to show over the icon while gear / VTOL moves, "" = the user's own title)
   settings panel -> bridge  {"catalog": 1}   ->  {"catalog": {"fields", "styles", "actions", "keynames", "hold_s"}}
+v2 (plugin 0.2-0.4): no "kind", no "state" - every key is an SC Key.
 v1 (plugin 0.1): {"deck": "press", "ctx": id} = a tap; old "face"/"press" settings map to field/tap.
 Deck clients never get raw telemetry frames.
 """
@@ -29,7 +42,7 @@ import time
 
 import faces
 
-PROTO = 2
+PROTO = 3
 BRIDGE_VERSION = "?"           # set by bridge.py
 MIN_INTERVAL = 0.15            # seconds between faces for one key (~7 Hz max)
 HOLD_S = 0.45                  # press longer than this = hold
@@ -39,6 +52,8 @@ ALERT_FAIL_S = 2.5             # how long the Alerts key shows why a press faile
 TICK_S = 0.1                   # redraw check for blinks / overlays
 
 DEFAULTS = {"field": "gear", "style": "", "label": "", "hint": "", "tap": "v_toggle_landing_system", "hold": ""}
+ICON_DEFAULTS = {"mode": "field", "field": "gear", "invert": "", "tap": "v_toggle_landing_system", "hold": "",
+                 "toggled": 0, "transit": "old", "transit_title": ""}
 
 decks = {}                     # ws -> {"keys": {ctx: key}, "plugin": str, "v": int}
 cx = faces.Context()
@@ -64,6 +79,25 @@ def normalise(settings):
     out = {k: s.get(k, "") for k in DEFAULTS}
     out["field"] = out["field"] or "none"
     return out
+
+
+def normalise_icon(settings):
+    s = dict(settings or {})
+    out = {k: s.get(k, v) for k, v in ICON_DEFAULTS.items()}
+    out["mode"] = "toggle" if out["mode"] == "toggle" else "field"
+    out["toggled"] = 1 if str(out["toggled"]) in ("1", "true", "True") else 0
+    out["invert"] = "1" if str(out["invert"]) in ("1", "true", "True") else ""
+    out["transit"] = "target" if out["transit"] == "target" else "old"
+    out["transit_title"] = str(out["transit_title"] or "")[:12]
+    return out
+
+
+def _toggle_icon(key):
+    return key.get("kind") == "icon" and key["settings"]["mode"] == "toggle"
+
+
+def _is_icon(key):
+    return key.get("kind") in ("icon", "icon3")
 
 
 # ---------------------------------------------------------------- clients
@@ -117,9 +151,15 @@ async def message(ws, msg):
     key = d["keys"].get(ctx)
     if kind == "appear" and ctx:
         old = key or {}
-        d["keys"][ctx] = {"settings": normalise(msg.get("settings")), "coords": msg.get("coords"),
+        kind = msg.get("kind") if msg.get("kind") in ("icon", "icon3") else "key"
+        settings = normalise(msg.get("settings")) if kind == "key" else normalise_icon(msg.get("settings"))
+        if kind == "icon3":
+            settings["mode"] = "field"            # three states only make sense following gear / VTOL
+            if settings["field"] not in faces.TRANSIT_FIELDS:
+                settings["field"] = "gear"
+        d["keys"][ctx] = {"settings": settings, "coords": msg.get("coords"), "kind": kind,
                           "svg": None, "sent": 0.0, "overlay": None, "down_at": None, "held": False,
-                          "hold_task": old.get("hold_task")}
+                          "hold_task": old.get("hold_task"), "state": None}
         await _update_key(ws, ctx, d["keys"][ctx], force=True)
     elif kind == "disappear" and ctx:
         if key and key.get("hold_task"):
@@ -138,7 +178,7 @@ async def message(ws, msg):
 async def _down(ws, ctx, key):
     s = key["settings"]
     key["down_at"], key["held"] = time.monotonic(), False
-    if not s.get("hold"):
+    if not s.get("hold") and not _toggle_icon(key):
         await _fire(ws, ctx, key, s.get("tap"))   # nothing to wait for: act on key down
         key["down_at"] = None
         return
@@ -147,7 +187,10 @@ async def _down(ws, ctx, key):
         await asyncio.sleep(HOLD_S)
         if key.get("down_at") is not None:
             key["held"] = True
-            await _fire(ws, ctx, key, s.get("hold"))
+            if _toggle_icon(key):                 # resync: flip the icon, press nothing
+                await _flip(ws, ctx, key)
+            else:
+                await _fire(ws, ctx, key, s.get("hold"))
     key["hold_task"] = asyncio.create_task(hold_timer())
 
 
@@ -168,6 +211,8 @@ async def _fire(ws, ctx, key, action):
     if result is None:                            # duplicate within the bridge's guard: ignored
         return
     ok, why = result
+    if _toggle_icon(key) and action == key["settings"].get("tap") and (ok or why == "dry run"):
+        await _flip(ws, ctx, key)                 # demo mode flips too, so the icons can be tried out
     now = time.time()
     if ok:
         key["overlay"] = ("flash", now + FLASH_S)
@@ -191,7 +236,44 @@ def _face(key, now):
     return base
 
 
+async def _flip(ws, ctx, key):
+    key["settings"]["toggled"] ^= 1
+    await _update_icon(ws, ctx, key, force=True)
+
+
+async def _update_icon(ws, ctx, key, force=False):
+    s = key["settings"]
+    title = ""
+    if key["kind"] == "icon3":                    # three states: 0 up / off, 1 moving, 2 down / on
+        on, moving, _ = faces.field_state(s["field"], state["latest"], cx)
+        if on is None:
+            return                                # no telemetry: keep showing the last state
+        new = 1 if moving else (2 if on else 0)
+    elif s["mode"] == "toggle":
+        new = s["toggled"]
+    else:
+        on, moving, target = faces.field_state(s["field"], state["latest"], cx)
+        if on is None:
+            return
+        inv = 1 if s["invert"] else 0
+        if moving:                                # gear / VTOL in transit
+            if s["transit"] == "target" or key["state"] is None:
+                new = int(bool(target)) ^ inv     # show where it's going
+            else:
+                new = key["state"]                # keep the icon it had until it arrives
+            title = s["transit_title"]
+        else:
+            new = int(on) ^ inv
+    if new == key["state"] and title == key.get("title", "") and not force:
+        return
+    if await _send(ws, {"deck": "state", "ctx": ctx, "state": new, "title": title}):
+        key["state"], key["title"] = new, title
+
+
 async def _update_key(ws, ctx, key, force=False):
+    if _is_icon(key):
+        await _update_icon(ws, ctx, key, force and key["state"] is None)   # only resend what changed
+        return
     now = time.time()
     if not force and now - key["sent"] < MIN_INTERVAL:
         return                                   # the next tick picks the change up

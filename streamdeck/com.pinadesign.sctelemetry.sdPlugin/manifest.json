@@ -1,6 +1,6 @@
 {
 	"Name": "SC Telemetry",
-	"Version": "0.3.0.0",
+	"Version": "0.5.0.0",
 	"Author": "pinadesign",
 	"Actions": [
 		{
@@ -21,6 +21,56 @@
 				}
 			],
 			"PropertyInspectorPath": "ui/sc-key.html"
+		},
+		{
+			"Name": "SC Icon",
+			"UUID": "com.pinadesign.sctelemetry.icon",
+			"Icon": "imgs/actions/icon/icon",
+			"Tooltip": "Your own two images, switched by a Star Citizen on/off value (gear, lights, power...) or by each press.",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"SupportedInMultiActions": false,
+			"UserTitleEnabled": true,
+			"States": [
+				{
+					"Image": "imgs/actions/icon/state0",
+					"ShowTitle": true
+				},
+				{
+					"Image": "imgs/actions/icon/state1",
+					"ShowTitle": true
+				}
+			],
+			"PropertyInspectorPath": "ui/sc-icon.html"
+		},
+		{
+			"Name": "SC Icon · transit",
+			"UUID": "com.pinadesign.sctelemetry.icon3",
+			"Icon": "imgs/actions/icon3/icon",
+			"Tooltip": "Your own three images for landing gear or VTOL: up, moving, down.",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"SupportedInMultiActions": false,
+			"UserTitleEnabled": true,
+			"States": [
+				{
+					"Image": "imgs/actions/icon3/state0",
+					"ShowTitle": true
+				},
+				{
+					"Image": "imgs/actions/icon3/state1",
+					"ShowTitle": true
+				},
+				{
+					"Image": "imgs/actions/icon3/state2",
+					"ShowTitle": true
+				}
+			],
+			"PropertyInspectorPath": "ui/sc-icon3.html"
 		}
 	],
 	"Category": "SC Telemetry",

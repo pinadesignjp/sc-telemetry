@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>SC Icon · transit</title>
+<style>
+	body { margin: 0; padding: 8px 12px 16px; background: #2d2d2d; color: #d8d8d8;
+	       font: 12px "Segoe UI", system-ui, sans-serif; }
+	.row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: start; gap: 8px; margin: 6px 0; }
+	.row > label { color: #9a9a9a; text-align: right; padding-top: 5px; }
+	select, input { width: 100%; box-sizing: border-box; background: #3d3d3d; color: #e8e8e8; border: 1px solid #555;
+	                border-radius: 3px; padding: 4px 6px; font: inherit; }
+	select:focus, input:focus { outline: 1px solid #3cff6e; }
+	.status { margin: 0 0 8px 86px; font-size: 11px; color: #9a9a9a; min-height: 14px; }
+	.status.bad { color: #ffb000; }
+	.custom { display: none; }
+	.custom.on { display: grid; }
+	input.bad { border-color: #ff4040; }
+	.note { margin: 2px 0 8px 86px; font-size: 11px; color: #7d7d7d; line-height: 1.35; }
+	hr { border: 0; border-top: 1px solid #444; margin: 10px 0; }
+</style>
+<script src="picker.js"></script>
+<script src="actions.js"></script>
+</head>
+<body>
+	<div class="status" id="status">connecting to the bridge…</div>
+	<div class="note">Set your three images in the key's image box above: <b>state 1</b> = up / off,
+		<b>state 2</b> = moving, <b>state 3</b> = down / on.</div>
+
+	<div class="row"><label>Follows</label><div id="field"></div></div>
+	<div class="note">With no game data the key keeps its last state.</div>
+	<hr />
+	<div id="actions"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let settings = {};
+let fieldPicker = null;
+const acts = new ActionRows($("actions"), () => { readForm(); save(); });
+
+function render() {
+	const c = Panel.catalog;
+	if (!c) return;
+	const items = c.fields.filter((f) => f.transit).map((f) => ({ id: f.id, name: f.name, cat: f.group, sub: f.id }));
+	if (!fieldPicker) {
+		fieldPicker = new Picker($("field"), { items, value: settings.field || "gear", placeholder: "Search",
+			onPick: () => { readForm(); save(); } });
+	} else {
+		fieldPicker.setItems(items); fieldPicker.set(settings.field || "gear");
+	}
+	acts.render(settings);
+}
+
+function readForm() {
+	settings = { mode: "field", field: fieldPicker ? fieldPicker.o.value : (settings.field || "gear"),
+		tap: acts.value("tap"), hold: acts.value("hold") };
+}
+
+function save() { Panel.save(settings); }
+
+// eslint-disable-next-line no-unused-vars
+function connectElgatoStreamDeckSocket(port, inUUID, registerEvent, info, actionInfo) {
+	Panel.connect(port, inUUID, registerEvent, actionInfo, (s) => {
+		if (!Object.keys(s).length) s = { mode: "field", field: "gear", tap: "v_toggle_landing_system", hold: "" };
+		settings = s;
+		render();
+	}, render);
+}
+</script>
+</body>
+</html>

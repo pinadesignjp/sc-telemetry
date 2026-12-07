@@ -1,15 +1,18 @@
 // SC Telemetry - Stream Deck plugin (thin terminal for the SC telemetry bridge).
 // The bridge decides what every key shows; this plugin only reports which keys are on screen,
 // forwards presses, and paints the faces it is sent. Protocol: see bridge\deck.py.
+// Three actions: SC Key (the bridge draws the face), SC Icon (the user's own two images) and
+// SC Icon · transit (three images: up, moving, down). For icons the bridge only says which state to show.
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
-const PROTO = 2;
-const PLUGIN_VERSION = "0.3.0";
+const PROTO = 3;
+const PLUGIN_VERSION = "0.5.0";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
-const keys = new Map();          // context id -> { action, settings, coords }
+const keys = new Map();          // context id -> { action, settings, coords, kind: "key" | "icon" | "icon3" }
+const isIcon = (k) => k.kind === "icon" || k.kind === "icon3";
 let ws = null;
 let bridgeUp = false;            // websocket open AND bridge said hello
 let mismatch = false;
@@ -37,6 +40,7 @@ const BLANK = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height
 const isAlertKey = (k) => (k.settings ?? {}).field === "alerts";
 
 function paint(k, image) {
+	if (isIcon(k)) return;                      // icon keys keep the user's images, whatever happens
 	k.action.setImage(isAlertKey(k) ? image : BLANK).catch(() => {});
 }
 
@@ -50,7 +54,7 @@ function send(obj) {
 }
 
 function appear(id, k) {
-	send({ deck: "appear", ctx: id, settings: k.settings, coords: k.coords ?? null });
+	send({ deck: "appear", ctx: id, settings: k.settings, coords: k.coords ?? null, kind: k.kind });
 }
 
 function connect() {
@@ -81,7 +85,10 @@ function connect() {
 			for (const [id, k] of keys) appear(id, k);
 		} else if (msg.deck === "face" && !mismatch) {
 			const k = keys.get(msg.ctx);
-			if (k) k.action.setImage(svgUrl(msg.svg)).catch(() => {});
+			if (k && k.kind === "key") k.action.setImage(svgUrl(msg.svg)).catch(() => {});
+		} else if (msg.deck === "state" && !mismatch) {
+			const k = keys.get(msg.ctx);
+			if (k && isIcon(k)) setIconState(k, Number(msg.state) || 0, msg.title ?? "");
 		}
 		// anything else (acks, the raw frame the bridge sends before our hello) is ignored:
 		// press feedback is drawn by the bridge as part of the key face
@@ -107,13 +114,32 @@ function connect() {
 	ws.addEventListener("error", lost);
 }
 
-// ---------------------------------------------------------------- the one action: "SC Key"
+function setIconState(k, n, title) {
+	k.action.setState(n).catch(() => {});
+	// text over the icon while gear / VTOL moves. Stream Deck only lets a plugin set the title when the
+	// user hasn't typed their own, and undefined puts the (empty) manifest title back.
+	if (title) {
+		k.action.setTitle(title).catch(() => {});
+		k.titled = true;
+	} else if (k.titled) {
+		k.action.setTitle(undefined).catch(() => {});
+		k.titled = false;
+	}
+	// a press-toggle icon remembers its state, so it survives restarts (only saved when it changed)
+	if ((k.settings.mode ?? "field") === "toggle" && Number(k.settings.toggled ?? 0) !== n) {
+		k.settings = { ...k.settings, toggled: n };
+		k.action.setSettings(k.settings).catch(() => {});
+	}
+}
+
+// ---------------------------------------------------------------- the actions
 class ScKey extends SingletonAction {
 	manifestId = "com.pinadesign.sctelemetry.key";
+	kind = "key";
 
 	onWillAppear(ev) {
 		const coords = ev.action.isKey() ? ev.action.coordinates : undefined;
-		const k = { action: ev.action, settings: ev.payload.settings ?? {}, coords };
+		const k = { action: ev.action, settings: ev.payload.settings ?? {}, coords, kind: this.kind };
 		keys.set(ev.action.id, k);
 		if (!bridgeUp) {
 			paint(k, OFFLINE);
@@ -147,6 +173,20 @@ class ScKey extends SingletonAction {
 	}
 }
 
+// SC Icon: same keys, presses and settings flow; only the picture is the user's own (two states)
+class ScIcon extends ScKey {
+	manifestId = "com.pinadesign.sctelemetry.icon";
+	kind = "icon";
+}
+
+// SC Icon · transit: three images (up / moving / down) for gear and VTOL
+class ScIconTransit extends ScKey {
+	manifestId = "com.pinadesign.sctelemetry.icon3";
+	kind = "icon3";
+}
+
 streamDeck.actions.registerAction(new ScKey());
+streamDeck.actions.registerAction(new ScIcon());
+streamDeck.actions.registerAction(new ScIconTransit());
 streamDeck.connect();
 connect();

@@ -6,8 +6,8 @@
 <style>
 	body { margin: 0; padding: 8px 12px 16px; background: #2d2d2d; color: #d8d8d8;
 	       font: 12px "Segoe UI", system-ui, sans-serif; }
-	.row { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
-	label { color: #9a9a9a; text-align: right; }
+	.row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: start; gap: 8px; margin: 6px 0; }
+	.row > label { color: #9a9a9a; text-align: right; padding-top: 5px; }
 	select, input { width: 100%; box-sizing: border-box; background: #3d3d3d; color: #e8e8e8; border: 1px solid #555;
 	                border-radius: 3px; padding: 4px 6px; font: inherit; }
 	select:focus, input:focus { outline: 1px solid #3cff6e; }
@@ -21,176 +21,82 @@
 	.note { margin: 2px 0 8px 86px; font-size: 11px; color: #7d7d7d; line-height: 1.35; }
 	hr { border: 0; border-top: 1px solid #444; margin: 10px 0; }
 </style>
+<script src="picker.js"></script>
+<script src="actions.js"></script>
 </head>
 <body>
 	<div class="status" id="status">connecting to the bridge…</div>
 
-	<div class="row"><label for="field">Shows</label><select id="field"></select></div>
+	<div class="row"><label>Shows</label><div id="field"></div></div>
 	<div class="row"><label for="style">Style</label><select id="style"></select></div>
 	<div class="row"><label for="label">Label</label><input id="label" placeholder="default" /></div>
 	<div class="note" id="labelNote">Replaces the small label. On a plain button, A|B makes two lines.</div>
 	<hr />
-	<div class="row"><label for="tap">Tap</label><select id="tap"></select></div>
-	<div class="row custom" id="tapCustom"><label for="tapKeys">Keys</label>
-		<div style="display:grid;grid-template-columns:1fr 92px;gap:6px"><input id="tapKeys" placeholder="e.g. lalt+n" /><select id="tapLen"></select></div></div>
-	<div class="row"><label for="hold">Hold</label><select id="hold"></select></div>
-	<div class="row custom" id="holdCustom"><label for="holdKeys">Keys</label>
-		<div style="display:grid;grid-template-columns:1fr 92px;gap:6px"><input id="holdKeys" placeholder="e.g. lalt+n" /><select id="holdLen"></select></div></div>
-	<div class="note keyhelp" id="keyHelp">Keys as in SC's keybind files: a–z, 0–9, f1–f12, space, enter, tab,
-		lalt / ralt, lctrl / rctrl, lshift / rshift, np_0–np_9 … joined with +, e.g. <b>lalt+n</b>, <b>rctrl+f5</b>.
-		Long = the key is held down in game (for actions SC only triggers on a long press).</div>
-	<div class="note" id="holdNote">With no hold action, tap fires as soon as the key goes down.</div>
+	<div id="actions"></div>
 	<div class="row"><label for="hint">Hint</label><input id="hint" placeholder="auto" /></div>
 	<div class="note">Small bottom line. Auto: "tap", "hold" or "tap · hold". A single space hides it.</div>
 
 <script>
 // Stream Deck calls connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo).
 // Settings are saved with setSettings; the plugin passes them to the bridge, which draws the key.
-const BRIDGE_URL = "ws://127.0.0.1:8765";
-let sd = null, uuid = null;
-let settings = {};
-let catalog = null;
-
 const $ = (id) => document.getElementById(id);
+let settings = {};
+let fieldPicker = null;
+const acts = new ActionRows($("actions"), () => { readForm(); save(); });
 
-function save() {
-	if (sd && sd.readyState === 1) sd.send(JSON.stringify({ event: "setSettings", context: uuid, payload: settings }));
-}
-
-function option(sel, value, text, extra) {
+function option(sel, value, text) {
 	const o = document.createElement("option");
 	o.value = value; o.textContent = text;
-	if (extra) Object.assign(o, extra);
 	sel.appendChild(o);
-	return o;
-}
-
-function fillFields() {
-	const sel = $("field"); sel.innerHTML = "";
-	const groups = {};
-	for (const f of catalog.fields) {
-		if (!groups[f.group]) { groups[f.group] = document.createElement("optgroup"); groups[f.group].label = f.group; sel.appendChild(groups[f.group]); }
-		option(groups[f.group], f.id, f.name);
-	}
-	if (settings.field && !catalog.fields.some((f) => f.id === settings.field)) option(sel, settings.field, settings.field + " (unknown)");
-	sel.value = settings.field || "gear";
 }
 
 function fillStyles() {
 	const sel = $("style"); sel.innerHTML = "";
-	const f = catalog.fields.find((x) => x.id === $("field").value);
-	const names = Object.fromEntries(catalog.styles.map((s) => [s.id, s.name]));
+	const f = Panel.catalog.fields.find((x) => x.id === settings.field);
+	const names = Object.fromEntries(Panel.catalog.styles.map((s) => [s.id, s.name]));
 	for (const id of (f ? f.styles : [])) option(sel, id, names[id] || id);
 	sel.value = f && f.styles.includes(settings.style) ? settings.style : (f ? f.styles[0] : "");
 	sel.disabled = !f || f.styles.length < 2;
 }
 
-function fillActions(id) {
-	const sel = $(id); sel.innerHTML = "";
-	option(sel, "", "— nothing —");
-	option(sel, CUSTOM, "Custom keys…");
-	for (const a of catalog.actions) option(sel, a.id, `${a.name}  ·  ${a.keys}`, a.bound ? {} : { style: "color:#ffb000" });
-	const cur = settings[id] || "";
-	if (cur.startsWith("key:")) {
-		sel.value = CUSTOM;
-		const [keysPart, ms] = cur.slice(4).split("@");
-		$(id + "Keys").value = keysPart;
-		$(id + "Len").value = ms || "";
-	} else {
-		if (cur && !catalog.actions.some((a) => a.id === cur)) option(sel, cur, cur + " (not in this bridge)");
-		sel.value = cur;
-		$(id + "Keys").value = "";
-		$(id + "Len").value = "";
-	}
-	showCustom(id);
-}
-
-const CUSTOM = "__custom__";
-const LENGTHS = [["", "tap"], ["700", "long 0.7 s"], ["1500", "long 1.5 s"], ["3000", "long 3 s"]];
-for (const id of ["tapLen", "holdLen"]) for (const [v, t] of LENGTHS) option($(id), v, t);
-
-function validKeys(text) {
-	if (!catalog.keynames || !catalog.keynames.length) return !!text.trim();   // older bridge: let it decide
-	const names = new Set(catalog.keynames);
-	const mods = new Set(["lalt", "ralt", "lctrl", "rctrl", "lshift", "rshift"]);
-	const parts = text.trim().toLowerCase().split("+").filter(Boolean);
-	if (!parts.length || !parts.every((p) => names.has(p))) return false;
-	return parts.filter((p) => !mods.has(p)).length <= 1;
-}
-
-function showCustom(id) {
-	const on = $(id).value === CUSTOM;
-	$(id + "Custom").classList.toggle("on", on);
-	$(id + "Keys").classList.toggle("bad", on && !!$(id + "Keys").value && !validKeys($(id + "Keys").value));
-	$("keyHelp").classList.toggle("on", $("tap").value === CUSTOM || $("hold").value === CUSTOM);
-}
-
-function actionValue(id) {
-	if ($(id).value !== CUSTOM) return $(id).value;
-	const keysText = $(id + "Keys").value.trim().toLowerCase();
-	if (!keysText || !validKeys(keysText)) return "";            // not saved until it's a real key combo
-	return "key:" + keysText + ($(id + "Len").value ? "@" + $(id + "Len").value : "");
-}
-
 function render() {
-	if (!catalog) return;
-	fillFields(); fillStyles(); fillActions("tap"); fillActions("hold");
+	const c = Panel.catalog;
+	if (!c) return;
+	const items = c.fields.map((f) => ({ id: f.id, name: f.name, cat: f.group, sub: f.id }));
+	if (!fieldPicker) {
+		fieldPicker = new Picker($("field"), { items, value: settings.field || "gear", placeholder: "Search what to show",
+			onPick: (id) => { settings.field = id; fillStyles(); readForm(); save(); } });
+	} else {
+		fieldPicker.setItems(items); fieldPicker.set(settings.field || "gear");
+	}
+	fillStyles();
+	acts.render(settings);
 	$("label").value = settings.label || "";
 	$("hint").value = settings.hint || "";
-	$("holdNote").textContent = `Hold = pressed for ${catalog.hold_s ?? 0.45} s or longer. With no hold action, tap fires as soon as the key goes down.`;
 }
 
 function readForm() {
 	settings = {
-		field: $("field").value, style: $("style").value,
+		field: fieldPicker ? fieldPicker.o.value : settings.field, style: $("style").value,
 		label: $("label").value, hint: $("hint").value,
-		tap: actionValue("tap"), hold: actionValue("hold"),
+		tap: acts.value("tap"), hold: acts.value("hold"),
 	};
 }
 
-$("field").addEventListener("change", () => { readForm(); fillStyles(); readForm(); save(); });
 $("style").addEventListener("change", () => { readForm(); save(); });
-for (const id of ["tap", "hold"]) {
-	$(id).addEventListener("change", () => { showCustom(id); readForm(); save(); });
-	$(id + "Len").addEventListener("change", () => { readForm(); save(); });
-	$(id + "Keys").addEventListener("input", () => { showCustom(id); readForm(); save(); });
-}
 for (const id of ["label", "hint"]) $(id).addEventListener("input", () => { readForm(); save(); });
 
-function loadCatalog() {
-	let ws;
-	try { ws = new WebSocket(BRIDGE_URL); } catch { return retry(); }
-	ws.onopen = () => ws.send(JSON.stringify({ catalog: 1 }));
-	ws.onmessage = (ev) => {
-		let m; try { m = JSON.parse(ev.data); } catch { return; }
-		if (!m.catalog) return;
-		catalog = m.catalog;
-		$("status").textContent = "bridge connected"; $("status").className = "status";
-		render();
-		ws.close();
-	};
-	ws.onerror = () => retry();
-	function retry() {
-		if (catalog) return;
-		$("status").textContent = "bridge not running — start it to edit this key"; $("status").className = "status bad";
-		setTimeout(loadCatalog, 2000);
-	}
-}
+function save() { Panel.save(settings); }
 
 // eslint-disable-next-line no-unused-vars
 function connectElgatoStreamDeckSocket(port, inUUID, registerEvent, info, actionInfo) {
-	uuid = inUUID;
-	try { settings = JSON.parse(actionInfo).payload.settings || {}; } catch { settings = {}; }
-	if (settings.face && !settings.field) { settings.field = settings.face; delete settings.face; }   // 0.1 keys
-	if (settings.press && !settings.tap) { settings.tap = settings.press; delete settings.press; }
-	if (!Object.keys(settings).length) settings = { field: "gear", style: "", label: "", hint: "", tap: "v_toggle_landing_system", hold: "" };  // = bridge defaults
-	sd = new WebSocket("ws://127.0.0.1:" + port);
-	sd.onopen = () => sd.send(JSON.stringify({ event: registerEvent, uuid }));
-	sd.onmessage = (ev) => {
-		let m; try { m = JSON.parse(ev.data); } catch { return; }
-		if (m.event === "didReceiveSettings") { settings = m.payload.settings || {}; render(); }
-	};
-	loadCatalog();
+	Panel.connect(port, inUUID, registerEvent, actionInfo, (s) => {
+		if (s.face && !s.field) { s.field = s.face; delete s.face; }        // 0.1 keys
+		if (s.press && !s.tap) { s.tap = s.press; delete s.press; }
+		if (!Object.keys(s).length) s = { field: "gear", style: "", label: "", hint: "", tap: "v_toggle_landing_system", hold: "" };
+		settings = s;
+		render();
+	}, render);
 }
 </script>
 </body>

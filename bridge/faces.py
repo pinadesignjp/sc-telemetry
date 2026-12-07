@@ -261,7 +261,9 @@ def _deploy(key, down_word, up_word):
         if st == "DEPLOYED":
             return Reading(text=down_word, on=True, tone="good", alt_text=up_word)
         if st in ("DEPLOYING", "RETRACTING"):
-            return Reading(text="TRANSIT", on=True, tone="caution", alt_text="", blink=True)
+            r = Reading(text="TRANSIT", on=True, tone="caution", alt_text="", blink=True)
+            r.target = st == "DEPLOYING"          # where it's going: down / on (for SC Icon keys)
+            return r
         if st == "RETRACTED":
             return Reading(text=up_word, on=False, tone="normal", alt_text=down_word)
         return Reading(text="N/A", on=False, tone="off", alt_text="")
@@ -621,19 +623,51 @@ FIELD_NAMES = {
 }
 
 
+POWER_NAMES = {"powerplants": "power plants", "engines": "engines", "weapons": "weapons", "coolers": "coolers",
+               "life_support": "life support", "gravity_generators": "gravity generators", "sensors": "sensors",
+               "shield_generators": "shield generators", "shield_emitters": "shield emitters"}
+
+
 def field_name(fid):
     if fid in FIELD_NAMES:
         return FIELD_NAMES[fid]
     if fid.startswith("power_"):
-        return "Power: " + FIELDS[fid][1].title()
+        return "Power: " + POWER_NAMES.get(fid[6:], fid[6:].replace("_", " "))
     return fid
+
+
+ON_OFF_STYLES = {"twostate", "annunciator", "gear"}
 
 
 def catalog_fields():
     out = []
     for fid, (group, label, _, styles) in FIELDS.items():
-        out.append({"id": fid, "name": field_name(fid), "group": group, "styles": styles})
+        out.append({"id": fid, "name": field_name(fid), "group": group, "styles": styles,
+                    "onoff": bool(ON_OFF_STYLES & set(styles)),     # usable to switch an SC Icon key
+                    "transit": fid in TRANSIT_FIELDS})              # has a moving state (SC Icon · transit)
     return out
+
+
+TRANSIT_FIELDS = {"gear", "vtol"}       # fields with a real "moving" state (SC Icon · transit)
+
+
+def field_on(fid, message, cx):
+    """True / False for an on/off field (SC Icon keys), None when there's nothing to go on."""
+    return field_state(fid, message, cx)[0]
+
+
+def field_state(fid, message, cx):
+    """(on, moving, target) for SC Icon keys. moving = gear / VTOL deploying or retracting; target =
+    where it's heading (True = down / on). on is None when there's nothing to go on."""
+    if fid not in FIELDS or "frame" not in message or message.get("status") != "live":
+        return None, False, None
+    r = FIELDS[fid][2](message["frame"], cx)
+    if r is None:
+        return None, False, None
+    if fid == "coupled":                  # the key face lights both states; for an icon, coupled = on
+        return r.text == "COUPLED", False, None
+    target = getattr(r, "target", None)
+    return (r.on if isinstance(r.on, bool) else None), target is not None, target
 
 
 def catalog_styles():

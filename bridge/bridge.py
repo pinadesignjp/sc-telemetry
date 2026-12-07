@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -234,16 +234,81 @@ async def handle_press(ws, action, ctx=None):
     return ok, why
 
 
+# Friendlier names and a category for the picker. Anything not listed (e.g. a rebind from
+# actionmaps.xml) gets a tidied name and a category guessed from its id.
+ACTION_NAMES = {
+    "v_power_toggle": "Power on / off (all)", "v_power_toggle_thrusters": "Engines power on / off",
+    "v_power_toggle_shields": "Shields power on / off", "v_power_toggle_weapons": "Weapons power on / off",
+    "v_engineering_assignment_engine_increase": "Engines power +", "v_engineering_assignment_engine_decrease": "Engines power -",
+    "v_engineering_assignment_engine_max": "Engines power max", "v_engineering_assignment_shields_increase": "Shields power +",
+    "v_engineering_assignment_shields_decrease": "Shields power -", "v_engineering_assignment_shields_max": "Shields power max",
+    "v_engineering_assignment_weapons_increase": "Weapons power +", "v_engineering_assignment_weapons_decrease": "Weapons power -",
+    "v_engineering_assignment_weapons_max": "Weapons power max", "v_engineering_assignment_reset": "Power reset",
+    "v_weapon_countermeasure_decoy_launch": "Launch decoy", "v_weapon_countermeasure_noise_launch": "Launch noise",
+    "v_weapon_gimbals_state_toggle": "Gimbal lock", "v_ifcs_vector_decoupling_toggle": "Coupled / decoupled",
+    "v_ifcs_gravity_compensation_toggle": "Gravity compensation", "v_ifcs_speed_limiter_toggle": "Speed limiter",
+    "v_flightready": "Flight ready", "v_lights": "Lights", "v_ifcs_proximity_assist_toggle": "Proximity assist",
+    "v_vtol_toggle": "VTOL", "v_toggle_landing_system": "Landing gear", "v_ifcs_toggle_esp": "ESP",
+    "v_ifcs_gsafe_on": "G-safe on", "v_ifcs_gsafe_off": "G-safe off", "v_ifcs_throttle_swap_mode": "Throttle mode swap",
+    "v_ifcs_stability_toggle": "Stability assist",
+}
+
+
+def action_category(a):
+    if "power" in a or "engineering" in a:
+        return "Power"
+    if "weapon" in a or "countermeasure" in a or "missile" in a:
+        return "Weapons"
+    if a.startswith("v_"):
+        return "Flight"
+    if a.startswith("pl_") or a.startswith("player"):
+        return "On foot"
+    return "Other"
+
+
 def action_catalog(binds):
     """Game actions the Stream Deck settings panel can offer, with their current keyboard bind."""
     out = []
     for a in sorted(binds):
         b = binds[a]
         bound = keys.parse_combo(b["combo"]) is not None
-        name = a[2:] if a.startswith("v_") else a
-        out.append({"id": a, "name": name.replace("_", " "), "bound": bound,
-                    "keys": (b["combo"].upper() + (" (hold)" if b["mode"] == "hold" else "")) if bound else "unbound"})
+        name = ACTION_NAMES.get(a) or (a[2:] if a.startswith("v_") else a).replace("_", " ")
+        out.append({"id": a, "name": name, "category": action_category(a), "bound": bound,
+                    "keys": (b["combo"].upper() + (" (hold)" if b["mode"] == "hold" else "")) if bound else "unbound",
+                    "source": "keybind"})              # "game" once 5.0's TriggerGameAction is used
     return out
+
+
+ACTIONS_FILE = "game-actions.json"       # the game's own action list (5.0+), saved by probe_actions()
+probe = {"done": False}
+
+
+async def probe_actions(stub, pb):
+    """Ask the game for its triggerable actions (new in the 5.0 telemetry) and save the list.
+
+    4.x doesn't have the call and answers UNIMPLEMENTED; that's fine and logged once. The day 5.0
+    telemetry is live, every bridge saves the real names and categories without anyone asking."""
+    if probe["done"] or not hasattr(pb, "ListTriggerableActionsRequest"):
+        return
+    probe["done"] = True                         # once per bridge run is plenty
+    try:
+        reply = await stub.ListTriggerableActions(pb.ListTriggerableActionsRequest(), timeout=5)
+    except Exception as e:
+        code = getattr(e, "code", lambda: None)()
+        why = code.name if code is not None else type(e).__name__
+        log(f"game action list: not offered by this game version ({why})")
+        return
+    actions = [{"action_name": a.action_name, "category": a.category, "holdable": a.holdable}
+               for a in reply.actions]
+    try:
+        import winsys
+        path = os.path.join(winsys.data_dir(), ACTIONS_FILE)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"saved": time.strftime("%Y-%m-%d %H:%M:%S"), "bridge": VERSION, "actions": actions},
+                      f, indent=1)
+        log(f"game action list: {len(actions)} actions saved to {path}")
+    except Exception as e:
+        log(f"game action list: {len(actions)} actions, couldn't save them ({e})")
 
 
 async def game_loop(address, pb, pb_grpc):
@@ -264,6 +329,7 @@ async def game_loop(address, pb, pb_grpc):
                     continue
                 said_waiting = False
                 stub = pb_grpc.GameTelemetryServiceStub(channel)
+                await probe_actions(stub, pb)
                 call = stub.TelemetryStream(pb.TelemetryStreamRequest())
                 await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
                 log(f"connected to the game at {address}")
@@ -411,6 +477,7 @@ def _reset():
     latest = {"status": "starting"}
     clients.clear(); panels.clear(); last_press.clear()
     stats.update(frames=0, since=time.time(), total=0)
+    probe["done"] = False
     hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
     deck.state.update(latest={"status": "starting"}, failure=None)
 

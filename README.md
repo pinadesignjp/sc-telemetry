@@ -95,10 +95,10 @@ Drag **SC Key** onto a key, click it, and use the settings panel at the bottom o
 
 | Setting | What it does |
 |---|---|
-| **Shows** | What the key displays: altitude, V/S, gear, lights, fuel, oxygen… or *Nothing (plain button)*, or *Alerts* |
+| **Shows** | What the key displays: altitude, V/S, gear, lights, fuel, oxygen… or *Nothing (plain button)*, or *Alerts*. Click it to search, or pick a category |
 | **Style** | How it's drawn: big number, number + bar, both states, annunciator, arrow… (depends on what it shows) |
 | **Label** | Your own text instead of the default label. On a plain button, `A\|B` gives two lines |
-| **Tap** | Game action on a short press, or **Custom keys…** for any key combo |
+| **Tap** | Game action on a short press (search by name or category), **Custom keys…** for any key combo, or **Type a game action name…** |
 | **Hold** | Game action when held ≥ 0.45 s. With no hold action, tap fires the moment you press |
 | **Hint** | The small line at the bottom. Blank = automatic ("tap", "tap · hold"); a single space hides it |
 
@@ -118,6 +118,9 @@ pick a Tap action for it. Matching actions for the common toggles:
 | Power (all / engines / shields / weapons) | power toggle / … thrusters / … shields / … weapons | U / I / O / P |
 | ESP, G-safe, prox assist, speed limiter, gravity comp, stability | the matching *ifcs …* action | **none — give it a key in SC first** |
 
+**Shows**, **Tap** and **Hold** open a searchable list: type part of a name (`gear`, `power`, `decoy`) or click a
+category to narrow it down. Each action shows its key in your SC setup on the right.
+
 Actions shown in **orange** in the Tap list have no keyboard key in your SC setup; pressing them
 gives **NOT BOUND**. Bind them in Star Citizen's keybinding options, then STOP and START the app.
 
@@ -126,9 +129,34 @@ type the combo as SC's keybind files name keys (`lalt+n`, `rctrl+f5`, `np_1`…;
 `lalt ralt lctrl rctrl lshift rshift`), and choose *tap* or a long press. The box turns red until the combo
 is valid. Custom keys are literal: if you rebind that action in SC later, update the key too.
 
+**Type a game action name…** saves an action by its SC name (e.g. `v_lights`). Today the bridge can only press
+actions it knows a key for; once Star Citizen 5.0's telemetry lets tools trigger game actions directly, this
+is where any action the game offers will work.
+
 The bridge uses your keyboard rebinds from SC's `actionmaps.xml`, so named actions follow your binds.
 Keys are sent as physical key positions — on non-US keyboard layouts, symbol keys may not match their
 printed labels (letters, digits and F-keys are fine).
+
+## Your own icons: SC Icon
+
+Drag **SC Icon** onto a key to show **your own two images** instead of a drawn face — e.g. a gear-up and a
+gear-down picture. Set the images in the Stream Deck app's image box above the settings (**state 1** = off,
+**state 2** = on); your own PNGs and icon packs both work. Then choose how it switches:
+
+- **with a game value** — pick any on/off value (landing gear, lights, cruise, decoupled, a power system…).
+  The key shows state 2 while it's on; tick *swap* for the opposite. Without game data it keeps its last state.
+  For gear and VTOL you also choose what happens **while it moves**: keep the icon until it arrives, or show
+  where it's going — plus optional **text on it** (e.g. `MOVING`). The text uses the key's own title style
+  (font, size, colour) and only shows when the key's title is empty.
+- **on each press** — for things the game doesn't report, like the helmet. The icon flips every time the
+  tap action goes through. If it ever gets out of step, **hold** the key: that flips the icon without
+  pressing anything in game.
+
+**SC Icon · transit** is the same for landing gear or VTOL with **three** images: up, moving, down
+(states 1, 2, 3) — for icon packs that have a "moving" picture.
+
+Tap and Hold work exactly as on SC Key. Prefer live text (amber while moving, green when down)? That's
+**SC Key** with *Shows: Landing gear*.
 
 ## The Alerts key
 
