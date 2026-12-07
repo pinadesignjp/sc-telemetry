@@ -19,7 +19,7 @@
 	input.bad { border-color: #ff4040; }
 	.note { margin: 2px 0 8px 86px; font-size: 11px; color: #7d7d7d; line-height: 1.35; }
 	hr { border: 0; border-top: 1px solid #444; margin: 10px 0; }
-	.fieldonly.off, .transitonly.hide { display: none; }
+	.fieldonly.off, .transitonly.hide, .toggleonly.hide { display: none; }
 </style>
 <script src="picker.js"></script>
 <script src="actions.js"></script>
@@ -43,11 +43,12 @@
 		</select></div>
 	<div class="row fieldonly transitonly"><label for="transitTitle">Text on it</label><input id="transitTitle" maxlength="12" placeholder="none, e.g. MOVING" /></div>
 	<div class="note fieldonly transitonly">Shown over the icon while the gear or VTOL moves. Only works when the key's own
-		title is empty; its font, size and colour come from the key's title settings. Have a "moving" icon?
-		Use <b>SC Icon · transit</b> instead.</div>
+		title is empty; its font, size, colour and position come from the key's title settings (the T menu).</div>
 	<div class="note" id="modeNote"></div>
 	<hr />
 	<div id="actions"></div>
+	<div class="row toggleonly" id="holdInfo"><label>Hold</label>
+		<div style="padding-top:5px">flips the icon back, nothing pressed in game — use it when the key is out of step</div></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -66,8 +67,8 @@ function showMode() {
 	for (const el of document.querySelectorAll(".fieldonly")) el.classList.toggle("off", toggle);
 	for (const el of document.querySelectorAll(".transitonly")) el.classList.toggle("hide", !isTransitField());
 	acts.setHoldVisible(!toggle);
-	if (toggle) acts.updateHoldNote("Hold the key to flip the icon without pressing anything in game — " +
-		"for when it's out of step (helmet taken off another way, game restarted…).");
+	if (toggle) acts.updateHoldNote("");
+	$("holdInfo").classList.toggle("hide", !toggle);
 	$("modeNote").textContent = toggle
 		? "The icon flips each time the tap action goes through. Good for things the game doesn't report, like the helmet."
 		: "State 2 while the value is on. With no game data the key keeps its last state.";

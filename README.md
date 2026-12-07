@@ -147,13 +147,10 @@ gear-down picture. Set the images in the Stream Deck app's image box above the s
   The key shows state 2 while it's on; tick *swap* for the opposite. Without game data it keeps its last state.
   For gear and VTOL you also choose what happens **while it moves**: keep the icon until it arrives, or show
   where it's going — plus optional **text on it** (e.g. `MOVING`). The text uses the key's own title style
-  (font, size, colour) and only shows when the key's title is empty.
+  (font, size, colour, position — the T menu) and only shows when the key's title is empty.
 - **on each press** — for things the game doesn't report, like the helmet. The icon flips every time the
   tap action goes through. If it ever gets out of step, **hold** the key: that flips the icon without
   pressing anything in game.
-
-**SC Icon · transit** is the same for landing gear or VTOL with **three** images: up, moving, down
-(states 1, 2, 3) — for icon packs that have a "moving" picture.
 
 Tap and Hold work exactly as on SC Key. Prefer live text (amber while moving, green when down)? That's
 **SC Key** with *Shows: Landing gear*.

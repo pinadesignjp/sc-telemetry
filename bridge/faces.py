@@ -644,11 +644,11 @@ def catalog_fields():
     for fid, (group, label, _, styles) in FIELDS.items():
         out.append({"id": fid, "name": field_name(fid), "group": group, "styles": styles,
                     "onoff": bool(ON_OFF_STYLES & set(styles)),     # usable to switch an SC Icon key
-                    "transit": fid in TRANSIT_FIELDS})              # has a moving state (SC Icon · transit)
+                    "transit": fid in TRANSIT_FIELDS})              # has a moving state (SC Icon's "while moving")
     return out
 
 
-TRANSIT_FIELDS = {"gear", "vtol"}       # fields with a real "moving" state (SC Icon · transit)
+TRANSIT_FIELDS = {"gear", "vtol"}       # fields with a real "moving" state (SC Icon's "while moving")
 
 
 def field_on(fid, message, cx):

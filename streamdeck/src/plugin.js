@@ -1,8 +1,8 @@
 // SC Telemetry - Stream Deck plugin (thin terminal for the SC telemetry bridge).
 // The bridge decides what every key shows; this plugin only reports which keys are on screen,
 // forwards presses, and paints the faces it is sent. Protocol: see bridge\deck.py.
-// Three actions: SC Key (the bridge draws the face), SC Icon (the user's own two images) and
-// SC Icon · transit (three images: up, moving, down). For icons the bridge only says which state to show.
+// Two actions: SC Key (the bridge draws the face) and SC Icon (the user's own two images; the bridge
+// only says which state to show).
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
@@ -11,8 +11,8 @@ const PLUGIN_VERSION = "0.5.0";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
-const keys = new Map();          // context id -> { action, settings, coords, kind: "key" | "icon" | "icon3" }
-const isIcon = (k) => k.kind === "icon" || k.kind === "icon3";
+const keys = new Map();          // context id -> { action, settings, coords, kind: "key" | "icon" }
+const isIcon = (k) => k.kind === "icon";
 let ws = null;
 let bridgeUp = false;            // websocket open AND bridge said hello
 let mismatch = false;
@@ -179,14 +179,7 @@ class ScIcon extends ScKey {
 	kind = "icon";
 }
 
-// SC Icon · transit: three images (up / moving / down) for gear and VTOL
-class ScIconTransit extends ScKey {
-	manifestId = "com.pinadesign.sctelemetry.icon3";
-	kind = "icon3";
-}
-
 streamDeck.actions.registerAction(new ScKey());
 streamDeck.actions.registerAction(new ScIcon());
-streamDeck.actions.registerAction(new ScIconTransit());
 streamDeck.connect();
 connect();

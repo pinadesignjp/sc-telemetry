@@ -20,16 +20,15 @@ SC Icon keys (plugin 0.5+) show the user's own two images instead of a face we d
   field   the on/off field (faces.field_on), invert "1" swaps the states
   tap / hold  as for SC Key (in toggle mode hold is the resync)
   toggled the toggle state, saved by the plugin so it survives restarts
-SC Icon · transit keys ("icon3") have three images: 0 up / off, 1 moving, 2 down / on (gear, VTOL).
 
 Protocol v3 (JSON over the MFD websocket, ws://127.0.0.1:8765):
   plugin -> bridge  {"hello": "streamdeck", "v": 2, "plugin": "0.3.0"}
   bridge -> plugin  {"hello": "bridge", "v": 2, "bridge": "0.3.0"}   (v = the plugin's version if older)
-  plugin -> bridge  {"deck": "appear", "ctx": id, "settings": {...}, "coords": {...}, "kind": "key" | "icon" | "icon3"}
+  plugin -> bridge  {"deck": "appear", "ctx": id, "settings": {...}, "coords": {...}, "kind": "key" | "icon"}
   plugin -> bridge  {"deck": "disappear", "ctx": id}
   plugin -> bridge  {"deck": "down" | "up", "ctx": id}
   bridge -> plugin  {"deck": "face", "ctx": id, "svg": "<svg ...>"}          (SC Key)
-  bridge -> plugin  {"deck": "state", "ctx": id, "state": n, "title": ""}  (SC Icon / SC Icon · transit, v3;
+  bridge -> plugin  {"deck": "state", "ctx": id, "state": n, "title": ""}  (SC Icon, v3;
                     title = text to show over the icon while gear / VTOL moves, "" = the user's own title)
   settings panel -> bridge  {"catalog": 1}   ->  {"catalog": {"fields", "styles", "actions", "keynames", "hold_s"}}
 v2 (plugin 0.2-0.4): no "kind", no "state" - every key is an SC Key.
@@ -97,7 +96,7 @@ def _toggle_icon(key):
 
 
 def _is_icon(key):
-    return key.get("kind") in ("icon", "icon3")
+    return key.get("kind") == "icon"
 
 
 # ---------------------------------------------------------------- clients
@@ -151,12 +150,8 @@ async def message(ws, msg):
     key = d["keys"].get(ctx)
     if kind == "appear" and ctx:
         old = key or {}
-        kind = msg.get("kind") if msg.get("kind") in ("icon", "icon3") else "key"
+        kind = "icon" if msg.get("kind") == "icon" else "key"
         settings = normalise(msg.get("settings")) if kind == "key" else normalise_icon(msg.get("settings"))
-        if kind == "icon3":
-            settings["mode"] = "field"            # three states only make sense following gear / VTOL
-            if settings["field"] not in faces.TRANSIT_FIELDS:
-                settings["field"] = "gear"
         d["keys"][ctx] = {"settings": settings, "coords": msg.get("coords"), "kind": kind,
                           "svg": None, "sent": 0.0, "overlay": None, "down_at": None, "held": False,
                           "hold_task": old.get("hold_task"), "state": None}
@@ -244,17 +239,12 @@ async def _flip(ws, ctx, key):
 async def _update_icon(ws, ctx, key, force=False):
     s = key["settings"]
     title = ""
-    if key["kind"] == "icon3":                    # three states: 0 up / off, 1 moving, 2 down / on
-        on, moving, _ = faces.field_state(s["field"], state["latest"], cx)
-        if on is None:
-            return                                # no telemetry: keep showing the last state
-        new = 1 if moving else (2 if on else 0)
-    elif s["mode"] == "toggle":
+    if s["mode"] == "toggle":
         new = s["toggled"]
     else:
         on, moving, target = faces.field_state(s["field"], state["latest"], cx)
         if on is None:
-            return
+            return                                # no telemetry: keep showing the last state
         inv = 1 if s["invert"] else 0
         if moving:                                # gear / VTOL in transit
             if s["transit"] == "target" or key["state"] is None:
