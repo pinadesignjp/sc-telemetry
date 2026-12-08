@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>SC Auto Page</title>
+<style>
+	body { margin: 0; padding: 8px 12px 16px; background: #2d2d2d; color: #d8d8d8;
+	       font: 12px "Segoe UI", system-ui, sans-serif; }
+	.row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 8px; margin: 6px 0; }
+	.row > label { color: #9a9a9a; text-align: right; }
+	select { width: 100%; box-sizing: border-box; background: #3d3d3d; color: #e8e8e8; border: 1px solid #555;
+	         border-radius: 3px; padding: 4px 6px; font: inherit; }
+	input[type=checkbox] { margin: 0 6px 0 0; }
+	.note { margin: 2px 0 8px 86px; font-size: 11px; color: #7d7d7d; line-height: 1.35; }
+	hr { border: 0; border-top: 1px solid #444; margin: 10px 0; }
+</style>
+</head>
+<body>
+	<div class="row"><label></label><label style="text-align:left;color:#d8d8d8"><input type="checkbox" id="auto" />switch pages automatically</label></div>
+	<div class="note">Tapping the key turns this on and off too. It's one setting for all Auto Page keys.</div>
+	<hr />
+	<div class="row"><label for="flight">Flight</label><select id="flight"></select></div>
+	<div class="row"><label for="foot">On foot</label><select id="foot"></select></div>
+	<div class="row"><label for="gunner">Gunner</label><select id="gunner"></select></div>
+	<div class="note">Which page of this profile to show. Flight = in a seat as pilot (or co-pilot), on foot includes EVA,
+		gunner = in a turret or gunner seat.</div>
+	<hr />
+	<div class="note" style="margin-left:0">Pages only switch <b>when your situation changes</b> (sit down, stand up…) —
+		a page you pick by hand stays until then. It works in the <b>SC Telemetry XL</b> profile that comes with the
+		plugin (Stream Deck only lets plugins switch their own profiles), on decks where this key is showing —
+		so put an Auto Page key on every page.</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let sd = null, uuid = null, cfg = { auto: true, pages: { flight: 1, foot: 2, gunner: 3 } };
+for (const id of ["flight", "foot", "gunner"])
+	for (let i = 1; i <= 10; i++) { const o = document.createElement("option"); o.value = i; o.textContent = "page " + i; $(id).append(o); }
+
+function show() {
+	$("auto").checked = cfg.auto !== false;
+	for (const id of ["flight", "foot", "gunner"]) $(id).value = String((cfg.pages || {})[id] || { flight: 1, foot: 2, gunner: 3 }[id]);
+}
+function save() {
+	cfg = { auto: $("auto").checked, pages: { flight: +$("flight").value, foot: +$("foot").value, gunner: +$("gunner").value } };
+	if (sd && sd.readyState === 1) sd.send(JSON.stringify({ event: "setGlobalSettings", context: uuid, payload: cfg }));
+}
+for (const id of ["auto", "flight", "foot", "gunner"]) $(id).addEventListener("change", save);
+
+// eslint-disable-next-line no-unused-vars
+function connectElgatoStreamDeckSocket(port, inUUID, registerEvent) {
+	uuid = inUUID;
+	sd = new WebSocket("ws://127.0.0.1:" + port);
+	sd.onopen = () => {
+		sd.send(JSON.stringify({ event: registerEvent, uuid }));
+		sd.send(JSON.stringify({ event: "getGlobalSettings", context: uuid }));
+	};
+	sd.onmessage = (ev) => {
+		let m; try { m = JSON.parse(ev.data); } catch { return; }
+		if (m.event === "didReceiveGlobalSettings") { cfg = Object.assign(cfg, m.payload.settings || {}); show(); }
+	};
+	show();
+}
+</script>
+</body>
+</html>

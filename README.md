@@ -155,6 +155,25 @@ gear-down picture. Set the images in the Stream Deck app's image box above the s
 Tap and Hold work exactly as on SC Key. Prefer live text (amber while moving, green when down)? That's
 **SC Key** with *Shows: Landing gear*.
 
+## Pages: flight, on foot, gunner
+
+The plugin comes with an **SC Telemetry XL** profile with three pages — **flight**, **on foot** and
+**gunner**. Installing the plugin adds it to your profiles without switching to it; pick it in the Stream
+Deck app's profile list.
+
+- **By hand:** the page keys in the profile (Stream Deck's own *Go to Page* / *Next Page* actions) work any time.
+- **Automatically:** the **SC Auto Page** key shows where you are (FLIGHT / ON FOOT / GUNNER) and flips the
+  page when that changes — sit down as pilot, stand up or go EVA, take a turret seat. A page you pick by hand
+  stays until your situation changes again. Tap the key to turn auto paging on or off; its settings say which
+  page belongs to which situation.
+- Auto paging only works in the **SC Telemetry XL** profile that came with the plugin (Stream Deck only lets a
+  plugin switch its own profiles) and only on a deck where an Auto Page key is showing — so keep one on every
+  page. On a different profile (Discord, OBS…) nothing ever pulls you back.
+- Other Stream Deck sizes: no bundled layout yet, so no auto paging — manual pages work as normal. A layout
+  for your model is very welcome (export it from the Stream Deck app and open an issue).
+- **DEMO** mode walks through all three situations every three minutes, so you can watch it switch without
+  the game.
+
 ## The Alerts key
 
 <img src="docs/images/alert-bridge-offline.png" alt="Alerts key showing BRIDGE OFFLINE" width="100" align="right">

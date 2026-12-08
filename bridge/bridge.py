@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.5.0"
+VERSION = "0.6.0-test1"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -354,6 +354,9 @@ async def fake_loop():
     t0 = time.time()
     while True:
         t = (time.time() - t0) % 60
+        # every 3 minutes: two landings as pilot, then 30 s on foot, then 30 s in a turret (automatic pages)
+        lt = (time.time() - t0) % 180
+        phase = "pilot" if lt < 120 else ("foot" if lt < 150 else "gunner")
         ralt = max(0.0, 300 * (1 - t / 35) ** 1.6) if t < 35 else (0.0 if t < 45 else (t - 45) * 20)
         gear = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" if ralt < 120 else "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
         dep = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_"
@@ -385,7 +388,8 @@ async def fake_loop():
                                      "contained_in_preset": True}] * 2,
                         "countermeasures": [{"type": "COUNTERMEASURE_TYPE_DECOY", "amount": 48},
                                             {"type": "COUNTERMEASURE_TYPE_NOISE", "amount": 5}]},
-            "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED", "crew_role": "ACTOR_CREW_ROLE_PILOT"},
+            "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_" + ("SEATED" if phase != "foot" else "ON_FOOT"),
+                                "crew_role": "ACTOR_CREW_ROLE_" + ("GUNNER" if phase == "gunner" else "PILOT")},
                       "vitals": {"heart_rate": 60 + 2 * math.sin(t)}},
         }
         _count()
@@ -479,7 +483,7 @@ def _reset():
     stats.update(frames=0, since=time.time(), total=0)
     probe["done"] = False
     hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
-    deck.state.update(latest={"status": "starting"}, failure=None)
+    deck.state.update(latest={"status": "starting"}, failure=None, situation=None, candidate=(None, 0.0))
 
 
 async def run(args):

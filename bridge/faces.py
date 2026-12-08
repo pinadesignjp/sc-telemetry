@@ -648,6 +648,20 @@ def catalog_fields():
     return out
 
 
+def situation(message):
+    """Where the player is, for automatic Stream Deck pages: "flight" (seated, not a gunner),
+    "gunner" (seated in a turret / gunner seat), "foot" (on foot or EVA), None (no telemetry)."""
+    if "frame" not in message or message.get("status") != "live":
+        return None
+    st = _get(message["frame"], "actor", "state") or {}
+    loc = str(st.get("locomotion") or "").replace("ACTOR_LOCOMOTION_STATE_", "")
+    if loc in ("ON_FOOT", "EVA"):
+        return "foot"
+    if loc == "SEATED":
+        return "gunner" if str(st.get("crew_role") or "").endswith("GUNNER") else "flight"
+    return None
+
+
 TRANSIT_FIELDS = {"gear", "vtol"}       # fields with a real "moving" state (SC Icon's "while moving")
 
 

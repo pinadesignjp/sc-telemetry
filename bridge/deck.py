@@ -28,6 +28,9 @@ Protocol v3 (JSON over the MFD websocket, ws://127.0.0.1:8765):
   plugin -> bridge  {"deck": "disappear", "ctx": id}
   plugin -> bridge  {"deck": "down" | "up", "ctx": id}
   bridge -> plugin  {"deck": "face", "ctx": id, "svg": "<svg ...>"}          (SC Key)
+  bridge -> plugin  {"deck": "situation", "situation": "flight" | "foot" | "gunner" | null}
+                    where the player is, for automatic pages (sent on change and after hello; older
+                    plugins ignore it)
   bridge -> plugin  {"deck": "state", "ctx": id, "state": n, "title": ""}  (SC Icon, v3;
                     title = text to show over the icon while gear / VTOL moves, "" = the user's own title)
   settings panel -> bridge  {"catalog": 1}   ->  {"catalog": {"fields", "styles", "actions", "keynames", "hold_s"}}
@@ -56,7 +59,9 @@ ICON_DEFAULTS = {"mode": "field", "field": "gear", "invert": "", "tap": "v_toggl
 
 decks = {}                     # ws -> {"keys": {ctx: key}, "plugin": str, "v": int}
 cx = faces.Context()
-state = {"latest": {"status": "starting"}, "failure": None}    # failure: (why, until) for the Alerts key
+state = {"latest": {"status": "starting"}, "failure": None,    # failure: (why, until) for the Alerts key
+         "situation": None, "candidate": (None, 0.0)}          # automatic pages: settled / new situation
+SITUATION_SETTLE_S = 1.5       # a new situation must hold this long (a turret seat reads "pilot" for ~1 s)
 press_cb = None                # bridge.handle_press(ws, action, ctx) -> (ok, why) | None
 catalog_actions = lambda: []   # set by the bridge: list of {"id", "name", "bound", "keys"}
 catalog_keynames = lambda: []  # set by the bridge: key names custom keys may use
@@ -123,6 +128,7 @@ async def hello(ws, msg):
     if v > PROTO:
         log(f"  plugin speaks v{v}, this bridge v{PROTO}: update the bridge")
     await _send(ws, {"hello": "bridge", "v": min(v, PROTO), "bridge": BRIDGE_VERSION})
+    await _send(ws, {"deck": "situation", "situation": state["situation"]})
 
 
 def remove(ws):
@@ -282,7 +288,24 @@ async def update(latest):
     await _redraw()
 
 
+async def _track_situation():
+    """Tell the decks when the player's situation settles on something new (sit down, stand up...)."""
+    now = time.time()
+    sit = faces.situation(state["latest"])
+    if sit != state["candidate"][0]:
+        state["candidate"] = (sit, now)
+        return
+    if sit == state["situation"] or now - state["candidate"][1] < SITUATION_SETTLE_S:
+        return
+    state["situation"] = sit
+    if sit:
+        log(f"situation: {sit}")
+    for ws in list(decks):
+        await _send(ws, {"deck": "situation", "situation": sit})
+
+
 async def _redraw():
+    await _track_situation()
     for ws, d in list(decks.items()):
         for ctx, key in list(d["keys"].items()):
             await _update_key(ws, ctx, key)

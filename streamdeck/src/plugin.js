@@ -1,13 +1,14 @@
 // SC Telemetry - Stream Deck plugin (thin terminal for the SC telemetry bridge).
 // The bridge decides what every key shows; this plugin only reports which keys are on screen,
 // forwards presses, and paints the faces it is sent. Protocol: see bridge\deck.py.
-// Two actions: SC Key (the bridge draws the face) and SC Icon (the user's own two images; the bridge
-// only says which state to show).
+// Actions: SC Key (the bridge draws the face), SC Icon (the user's own two images; the bridge only says
+// which state to show) and SC Auto Page (shows where the player is and flips the pages of the profile
+// that ships with the plugin: flight / on foot / gunner).
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
 const PROTO = 3;
-const PLUGIN_VERSION = "0.5.0";
+const PLUGIN_VERSION = "0.6.0-test1";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
@@ -86,6 +87,8 @@ function connect() {
 		} else if (msg.deck === "face" && !mismatch) {
 			const k = keys.get(msg.ctx);
 			if (k && k.kind === "key") k.action.setImage(svgUrl(msg.svg)).catch(() => {});
+		} else if (msg.deck === "situation") {
+			onSituation(msg.situation ?? null);
 		} else if (msg.deck === "state" && !mismatch) {
 			const k = keys.get(msg.ctx);
 			if (k && isIcon(k)) setIconState(k, Number(msg.state) || 0, msg.title ?? "");
@@ -104,6 +107,7 @@ function connect() {
 		try {
 			me.close();
 		} catch {}
+		onSituation(null);                  // no bridge: we don't know where the player is
 		if (wasUp) {
 			log.info("bridge disconnected");
 			paintAll(OFFLINE);              // keys that appear while offline paint themselves
@@ -179,7 +183,85 @@ class ScIcon extends ScKey {
 	kind = "icon";
 }
 
+// ---------------------------------------------------------------- automatic pages
+// Stream Deck only lets a plugin switch to profiles that ship with it (manifest "Profiles"), one per
+// device type. Pages are switched only on a device where an Auto Page key is showing right now, so a
+// user on another profile (Discord, OBS...) is never pulled back into the SC profile.
+const PROFILES = { 2: "SC Telemetry XL" };           // DeviceType -> bundled profile name (2 = XL)
+const SITUATIONS = { flight: "FLIGHT", foot: "ON FOOT", gunner: "GUNNER" };
+const autoKeys = new Map();                         // context id -> action
+let situation = null;                               // last situation from the bridge
+let lastSwitched = null;                            // situation we last switched pages for
+let pageCfg = { auto: true, pages: { flight: 1, foot: 2, gunner: 3 } };
+
+function loadPageCfg(s) {
+	const p = (s && s.pages) || {};
+	const n = (v, d) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 10 ? Number(v) : d);
+	pageCfg = { auto: s && s.auto !== undefined ? !!s.auto : true,
+		pages: { flight: n(p.flight, 1), foot: n(p.foot, 2), gunner: n(p.gunner, 3) } };
+}
+
+function autoFace() {
+	const on = pageCfg.auto;
+	const name = situation ? SITUATIONS[situation] : "— —";
+	const size = name.length > 6 ? 30 : 36;
+	const col = !situation ? "#4a5a4e" : on ? "#3cff6e" : "#e6efe8";
+	const font = "'Bahnschrift SemiCondensed', Bahnschrift, 'Arial Narrow', sans-serif";
+	const t = (y, txt, sz, fill, w = 600, ls = 0) =>
+		`<text x="72" y="${y}" fill="${fill}" font-family="${font}" font-size="${sz}" font-weight="${w}" letter-spacing="${ls}" text-anchor="middle">${txt}</text>`;
+	return svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" fill="#000"/>` +
+		t(30, "AUTO PAGE", 17, "#9fb8a4", 600, 1.5) + t(84, name, size, col, 700) +
+		t(124, on ? "AUTO ON" : "AUTO OFF", 16, on ? "#3cff6e" : "#4a5a4e", 600, 1) + `</svg>`);
+}
+
+function drawAutoKeys() {
+	const img = autoFace();
+	for (const a of autoKeys.values()) a.setImage(img).catch(() => {});
+}
+
+function onSituation(sit) {
+	if (sit === situation) return;
+	situation = sit;
+	drawAutoKeys();
+	if (!sit || !pageCfg.auto || sit === lastSwitched) return;
+	lastSwitched = sit;                             // only on change: a page picked by hand is kept
+	const page = pageCfg.pages[sit] - 1;            // Stream Deck counts pages from 0
+	const devices = new Map();
+	for (const a of autoKeys.values()) devices.set(a.device.id, a.device);
+	for (const d of devices.values()) {
+		const profile = PROFILES[d.type];
+		if (!profile) continue;                     // no bundled layout for this device type: no auto pages
+		streamDeck.profiles.switchToProfile(d.id, profile, page).catch((e) => log.warn(`page switch failed: ${e}`));
+		log.info(`${SITUATIONS[sit]}: page ${page + 1} on ${d.name}`);
+	}
+}
+
+class ScAutoPage extends SingletonAction {
+	manifestId = "com.pinadesign.sctelemetry.autopage";
+
+	onWillAppear(ev) {
+		autoKeys.set(ev.action.id, ev.action);
+		ev.action.setImage(autoFace()).catch(() => {});
+	}
+
+	onWillDisappear(ev) {
+		autoKeys.delete(ev.action.id);
+	}
+
+	async onKeyDown() {
+		pageCfg.auto = !pageCfg.auto;
+		if (pageCfg.auto) lastSwitched = null;      // turning it back on jumps to the current situation
+		await streamDeck.settings.setGlobalSettings(pageCfg).catch(() => {});
+		drawAutoKeys();
+		if (pageCfg.auto && situation) { const s = situation; situation = null; onSituation(s); }
+	}
+}
+
+streamDeck.settings.onDidReceiveGlobalSettings((ev) => { loadPageCfg(ev.settings); drawAutoKeys(); });
+streamDeck.settings.getGlobalSettings().then((s) => { loadPageCfg(s); drawAutoKeys(); }).catch(() => {});
+
 streamDeck.actions.registerAction(new ScKey());
 streamDeck.actions.registerAction(new ScIcon());
+streamDeck.actions.registerAction(new ScAutoPage());
 streamDeck.connect();
 connect();
