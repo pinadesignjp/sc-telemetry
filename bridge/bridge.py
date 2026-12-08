@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.6.0-test1b"
+VERSION = "0.6.0-test2"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -386,12 +386,20 @@ async def fake_loop():
             "weapons": {"settings": {"gimbals_locked": True},
                         "weapons": [{"name": "FAKE_Repeater_S3_000000000001", "is_powered": True, "ready_to_fire": True,
                                      "contained_in_preset": True}] * 2,
-                        "countermeasures": [{"type": "COUNTERMEASURE_TYPE_DECOY", "amount": 48},
-                                            {"type": "COUNTERMEASURE_TYPE_NOISE", "amount": 5}]},
+                        "countermeasures": ([{"type": "COUNTERMEASURE_TYPE_DECOY"}, {"type": "COUNTERMEASURE_TYPE_NOISE"}]
+                                            if phase == "gunner" else      # turret seats send no amounts
+                                            [{"type": "COUNTERMEASURE_TYPE_DECOY", "amount": 48},
+                                             {"type": "COUNTERMEASURE_TYPE_NOISE", "amount": 5}])},
             "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_" + ("SEATED" if phase != "foot" else "ON_FOOT"),
                                 "crew_role": "ACTOR_CREW_ROLE_" + ("GUNNER" if phase == "gunner" else "PILOT")},
-                      "vitals": {"heart_rate": 60 + 2 * math.sin(t)}},
+                      "vitals": {"heart_rate": 60 + 2 * math.sin(t), "body_temperature": 36.5,
+                                 # on foot = outside on a Daymar-like moon (values from a real recording)
+                                 "pressure": 0.01 if phase == "foot" else 1.0, "gravity": 0.36 if phase == "foot" else 1.0},
+                      "environment": ({"external_temperature": -1.0} if phase == "foot"
+                                      else {"external_temperature": 21.0, "breathable_atmosphere": True})},
         }
+        if phase == "gunner":                               # light amp on for half of the turret phase
+            frame["turret"] = {"light_amplification": True} if lt >= 105 else {}
         _count()
         frame["actor"]["state"]["uec_balance"] = "123"      # so the recorder's scrubbing gets exercised
         record(frame)
@@ -509,7 +517,7 @@ async def _run(args, here):
     config["binds"] = keys.load_binds(args.actionmaps or keys.default_actionmaps(args.channel, args.sc_dir), log)
     keys.bind_report(config["binds"], log)
     if args.dry_run:
-        log("DRY RUN: presses are logged, no keys are sent")
+        log("TEST MODE: presses are logged, no keys are sent")
 
     if not args.fake and not args.replay:
         mods = load_proto(args.proto_dir or find_proto_dir(here))

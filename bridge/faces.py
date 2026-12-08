@@ -317,7 +317,18 @@ def f_gimbals(frame, cx):
                    on=not locked, tone="good" if not locked else "normal")
 
 
+def _gunner(frame):
+    return str(_get(frame, "actor", "state", "crew_role") or "").endswith("GUNNER")
+
+
 def _cm_amount(frame, kind):
+    """Count left, or None when the seat doesn't say (turret seats never send amounts; a missing
+    amount in a pilot seat is a real 0, proto3 leaves zeros out)."""
+    if _gunner(frame):
+        for c in _get(frame, "weapons", "countermeasures") or []:
+            if c.get("type") == "COUNTERMEASURE_TYPE_" + kind and "amount" in c:
+                return int(c["amount"])
+        return None
     for c in _get(frame, "weapons", "countermeasures") or []:
         if c.get("type") == "COUNTERMEASURE_TYPE_" + kind:
             return int(c.get("amount", 0))
@@ -325,7 +336,13 @@ def _cm_amount(frame, kind):
 
 
 def _cm_tone(n):
+    if n is None:
+        return "nodata"
     return "warn" if n == 0 else ("caution" if n < 5 else "normal")
+
+
+def _cm_text(n):
+    return "— —" if n is None else str(n)
 
 
 def _cm(kind):
@@ -333,7 +350,7 @@ def _cm(kind):
         if not _vehicle(frame):
             return None
         n = _cm_amount(frame, kind)
-        return Reading(text=str(n), tone=_cm_tone(n))
+        return Reading(text=_cm_text(n), tone=_cm_tone(n))
     return f
 
 
@@ -341,7 +358,18 @@ def f_cm_pair(frame, cx):
     if not _vehicle(frame):
         return None
     d, n = _cm_amount(frame, "DECOY"), _cm_amount(frame, "NOISE")
-    return Reading(pair=(("DECOY", str(d), _cm_tone(d)), ("NOISE", str(n), _cm_tone(n))))
+    short = lambda x: "—" if x is None else str(x)        # a single dash: "— —" reads as a cross next to the divider
+    return Reading(pair=(("DECOY", short(d), _cm_tone(d)), ("NOISE", short(n), _cm_tone(n))))
+
+
+def f_light_amp(frame, cx):
+    """Turret light amplification. The turret section only shows up in manned turrets, and the
+    flag is left out while it's off."""
+    t = frame.get("turret")
+    if t is None and not _gunner(frame):
+        return None
+    on = bool((t or {}).get("light_amplification"))
+    return Reading(text="ON" if on else "OFF", alt_text="OFF" if on else "ON", on=on, tone="good" if on else "off")
 
 
 def _power(key):
@@ -404,6 +432,61 @@ def f_heart(frame, cx):
     return Reading(text=f"{hr:.0f}", unit="bpm", tone=tone)
 
 
+# ---- environment (where you're standing) ----
+# Tones are a first guess, not game rules: nobody knows yet what a suit is rated for.
+def _vitals(frame):
+    v = _get(frame, "actor", "vitals")
+    return v if isinstance(v, dict) else None
+
+
+def f_out_temp(frame, cx):
+    env = _get(frame, "actor", "environment")
+    if not isinstance(env, dict):
+        return None
+    c = env.get("external_temperature", 0.0)     # proto3: exactly 0 °C is left out
+    if c <= -250:
+        return Reading(text="VACUUM", tone="warn")
+    tone = "warn" if (c < -40 or c > 70) else ("caution" if (c < -10 or c > 45) else "normal")
+    return Reading(text=f"{c:.0f}", unit="°C", tone=tone)
+
+
+def f_pressure(frame, cx):
+    v = _vitals(frame)
+    if v is None:
+        return None
+    p = v.get("pressure", 0.0)                   # 1.0 indoors, ~0.01 on Daymar, left out at 0
+    tone = "warn" if p < 0.5 else ("caution" if p < 0.8 else "normal")
+    return Reading(text=f"{p:.2f}", unit="", tone=tone, frac=min(1.0, p))
+
+
+def f_gravity(frame, cx):
+    v = _vitals(frame)
+    if v is None:
+        return None
+    g = v.get("gravity", 0.0)                    # 1.0 in ships / stations, 0.36 on Daymar, left out at 0
+    if g < 0.05:
+        return Reading(text="ZERO G", tone="caution")
+    return Reading(text=f"{g:.2f}", unit="g", tone="normal")
+
+
+def f_breathable(frame, cx):
+    env = _get(frame, "actor", "environment")
+    if not isinstance(env, dict):
+        return None
+    on = bool(env.get("breathable_atmosphere"))
+    return Reading(text="AIR OK" if on else "NO AIR", alt_text="NO AIR" if on else "AIR OK", on=on,
+                   tone="good" if on else "caution")
+
+
+def f_body_temp(frame, cx):
+    v = _vitals(frame)
+    if v is None or "body_temperature" not in v:
+        return None
+    c = v["body_temperature"]
+    tone = "warn" if (c < 33 or c > 40) else ("caution" if (c < 35 or c > 38.5) else "normal")
+    return Reading(text=f"{c:.1f}", unit="°C", tone=tone)
+
+
 def f_on_foot(frame, cx):
     loc = (_get(frame, "actor", "state", "locomotion") or "").replace("ACTOR_LOCOMOTION_STATE_", "")
     if not loc:
@@ -431,7 +514,10 @@ def st_value(r, label, hint, now):
         body += _t(82, 92, r.text, _fit(r.text, ((3, 44), (4, 38), (5, 32))), color, 700)
         body += _t(72, 114, r.unit, 15, LABEL, 500)
         return _svg(body + _hint(hint))
-    body += _t(72, 92 if r.unit else 96, r.text, _fit(r.text), color, 700)
+    size = _fit(r.text)
+    if len(r.text or "") >= 5 and any(ch.isalpha() for ch in r.text):
+        size = int(size * 0.8)            # words (VACUUM, ZERO G) run wider than digits
+    body += _t(72, 92 if r.unit else 96, r.text, size, color, 700)
     if r.unit:
         body += _t(72, 114, r.unit, 15, LABEL, 500)
     return _svg(body + _hint(hint))
@@ -603,7 +689,13 @@ FIELDS = {
     "water":        ("Body", "WATER",       _vital("thirst", 25, 10), ["bar", "value"]),
     "food_water":   ("Body", "",            f_food_water,            ["stacked"]),
     "heart":        ("Body", "HEART",       f_heart,                 ["value"]),
+    "body_temp":    ("Body", "BODY TEMP",   f_body_temp,             ["value"]),
     "locomotion":   ("Body", "STATE",       f_on_foot,               ["status"]),
+    "out_temp":     ("Environment", "OUTSIDE", f_out_temp,           ["value"]),
+    "pressure":     ("Environment", "PRESSURE", f_pressure,          ["value", "bar"]),
+    "gravity":      ("Environment", "GRAVITY", f_gravity,            ["value"]),
+    "breathable":   ("Environment", "AIR",  f_breathable,            ["twostate", "annunciator", "status"]),
+    "light_amp":    ("Turret", "LIGHT AMP", f_light_amp,             TOG),
 }
 for _k, _lbl in (("powerplants", "POWER"), ("engines", "ENGINES"), ("weapons", "WPN PWR"), ("shield_generators", "SHIELDS"),
                  ("coolers", "COOLERS"), ("life_support", "LIFE SUP"), ("sensors", "SENSORS"),
@@ -619,7 +711,9 @@ FIELD_NAMES = {
     "esp": "ESP", "gsafe": "G-safe", "prox": "Proximity assist", "grav_comp": "Gravity compensation",
     "stability": "Stability", "gimbals": "Gimbals (fixed / gimbal)", "decoy": "Decoys left", "noise": "Noise left",
     "countermeasures": "Decoy + noise", "o2": "Oxygen", "health": "Health", "food": "Food", "water": "Water", "food_water": "Food + water",
-    "heart": "Heart rate", "locomotion": "Seated / on foot / EVA",
+    "heart": "Heart rate", "locomotion": "Seated / on foot / EVA", "body_temp": "Body temperature",
+    "out_temp": "Outside temperature", "pressure": "Pressure", "gravity": "Gravity (ZERO G)",
+    "breathable": "Breathable air", "light_amp": "Light amplification",
 }
 
 
@@ -693,7 +787,7 @@ def catalog_styles():
 # ---------------------------------------------------------------- alerts
 # Everything that should grab you goes to the Alerts key, highest priority first.
 FAIL_WORDS = {"SC not in front": ("SC NOT", "IN FRONT"), "unbound": ("NOT", "BOUND"),
-              "unknown action": ("UNKNOWN", "ACTION"), "dry run": ("DRY", "RUN"), "bad keys": ("BAD", "KEYS")}
+              "unknown action": ("UNKNOWN", "ACTION"), "dry run": ("TEST", "MODE"), "bad keys": ("BAD", "KEYS")}
 
 
 def current_alert(message, cx, now, failure=None):
@@ -753,7 +847,8 @@ def render(settings, message, cx, now, failure=None):
     r = getter(message["frame"], cx)
     if r is None:
         name = label_override or label or field_name(fid).upper()
-        return dim_message(name[:10], "NO SHIP" if group not in ("Body",) else "—")
+        why = {"Body": "—", "Environment": "—", "Turret": "NO TURRET"}.get(group, "NO SHIP")
+        return dim_message(name[:10], why)
     if label_override:
         r.label = None                    # your label beats the automatic one (e.g. ALT · AGL)
     return STYLES[style][1](r, label_override or label, hint, now)

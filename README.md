@@ -95,7 +95,7 @@ Drag **SC Key** onto a key, click it, and use the settings panel at the bottom o
 
 | Setting | What it does |
 |---|---|
-| **Shows** | What the key displays: altitude, V/S, gear, lights, fuel, oxygen… or *Nothing (plain button)*, or *Alerts*. Click it to search, or pick a category |
+| **Shows** | What the key displays: altitude, V/S, gear, lights, fuel, oxygen, outside temperature, gravity… or *Nothing (plain button)*, or *Alerts*. Click it to search, or pick a category |
 | **Style** | How it's drawn: big number, number + bar, both states, annunciator, arrow… (depends on what it shows) |
 | **Label** | Your own text instead of the default label. On a plain button, `A\|B` gives two lines |
 | **Tap** | Game action on a short press (search by name or category), **Custom keys…** for any key combo, or **Type a game action name…** |
@@ -190,7 +190,7 @@ and anything else that needs attention — one message at a time, most important
 | **SC NOT IN FRONT** | A key press was refused because Star Citizen wasn't the active window (click into the game) |
 | **NOT BOUND** | That action has no keyboard key in SC → bind it in SC, or use Custom keys |
 | **BAD KEYS** | A custom key combo the bridge can't read |
-| **DRY RUN** | DEMO (or replay) mode: presses are only logged |
+| **TEST MODE** | DEMO (or replay) mode: presses are only logged |
 | **SINK RATE** | Descending fast close to the ground |
 | **LOW OXYGEN / LOW HEALTH / LOW FUEL** | Below 25 % (oxygen, health) or 10 % (hydrogen) |
 
