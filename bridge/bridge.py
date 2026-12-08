@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.6.0-test1"
+VERSION = "0.6.0-test1b"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -354,9 +354,9 @@ async def fake_loop():
     t0 = time.time()
     while True:
         t = (time.time() - t0) % 60
-        # every 3 minutes: two landings as pilot, then 30 s on foot, then 30 s in a turret (automatic pages)
-        lt = (time.time() - t0) % 180
-        phase = "pilot" if lt < 120 else ("foot" if lt < 150 else "gunner")
+        # every 2 minutes: one landing as pilot, then 30 s on foot, then 30 s in a turret (automatic pages)
+        lt = (time.time() - t0) % 120
+        phase = "pilot" if lt < 60 else ("foot" if lt < 90 else "gunner")
         ralt = max(0.0, 300 * (1 - t / 35) ** 1.6) if t < 35 else (0.0 if t < 45 else (t - 45) * 20)
         gear = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED" if ralt < 120 else "VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED"
         dep = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_"

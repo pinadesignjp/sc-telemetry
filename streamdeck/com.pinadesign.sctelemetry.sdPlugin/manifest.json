@@ -1,6 +1,6 @@
 {
 	"Name": "SC Telemetry",
-	"Version": "0.5.99.1",
+	"Version": "0.5.99.2",
 	"Author": "pinadesign",
 	"Actions": [
 		{
@@ -49,7 +49,7 @@
 			"Name": "SC Auto Page",
 			"UUID": "com.pinadesign.sctelemetry.autopage",
 			"Icon": "imgs/actions/autopage/icon",
-			"Tooltip": "Shows where you are (flight / on foot / gunner) and switches the SC Telemetry profile's pages to match. Tap: auto paging on / off.",
+			"Tooltip": "Shows where you are (flight / on foot / turret) and switches the SC Telemetry profile's pages to match. Tap: auto paging on / off.",
 			"Controllers": [
 				"Keypad"
 			],

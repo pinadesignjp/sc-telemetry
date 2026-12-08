@@ -3,12 +3,12 @@
 // forwards presses, and paints the faces it is sent. Protocol: see bridge\deck.py.
 // Actions: SC Key (the bridge draws the face), SC Icon (the user's own two images; the bridge only says
 // which state to show) and SC Auto Page (shows where the player is and flips the pages of the profile
-// that ships with the plugin: flight / on foot / gunner).
+// that ships with the plugin: flight / on foot / turret).
 import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
 const PROTO = 3;
-const PLUGIN_VERSION = "0.6.0-test1";
+const PLUGIN_VERSION = "0.6.0-test1b";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
@@ -188,7 +188,7 @@ class ScIcon extends ScKey {
 // device type. Pages are switched only on a device where an Auto Page key is showing right now, so a
 // user on another profile (Discord, OBS...) is never pulled back into the SC profile.
 const PROFILES = { 2: "SC Telemetry XL" };           // DeviceType -> bundled profile name (2 = XL)
-const SITUATIONS = { flight: "FLIGHT", foot: "ON FOOT", gunner: "GUNNER" };
+const SITUATIONS = { flight: "FLIGHT", foot: "ON FOOT", gunner: "TURRET" };
 const autoKeys = new Map();                         // context id -> action
 let situation = null;                               // last situation from the bridge
 let lastSwitched = null;                            // situation we last switched pages for
@@ -204,7 +204,7 @@ function loadPageCfg(s) {
 function autoFace() {
 	const on = pageCfg.auto;
 	const name = situation ? SITUATIONS[situation] : "— —";
-	const size = name.length > 6 ? 30 : 36;
+	const size = name.length >= 6 ? 27 : 34;        // FLIGHT, TURRET, ON FOOT fit with a margin
 	const col = !situation ? "#4a5a4e" : on ? "#3cff6e" : "#e6efe8";
 	const font = "'Bahnschrift SemiCondensed', Bahnschrift, 'Arial Narrow', sans-serif";
 	const t = (y, txt, sz, fill, w = 600, ls = 0) =>
