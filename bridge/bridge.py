@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.6.0-test2b"
+VERSION = "0.6.0-test2c"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -399,7 +399,7 @@ async def fake_loop():
                                              {"type": "COUNTERMEASURE_TYPE_NOISE", "amount": 5}])},
             "actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_" + ("SEATED" if phase != "foot" else "ON_FOOT"),
                                 "crew_role": "ACTOR_CREW_ROLE_" + ("GUNNER" if phase == "gunner" else "PILOT")},
-                      "vitals": {"heart_rate": 60 + 2 * math.sin(t), "body_temperature": 36.5,
+                      "vitals": {"heart_rate": 60 + 2 * math.sin(t), "body_temperature": {"current": 36.5, "max": 40.0},
                                  # on foot = outside on a Daymar-like moon (values from a real recording)
                                  "pressure": 0.01 if phase == "foot" else 1.0, "gravity": 0.36 if phase == "foot" else 1.0},
                       "environment": ({"external_temperature": -1.0} if phase == "foot"

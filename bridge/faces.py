@@ -482,7 +482,10 @@ def f_body_temp(frame, cx):
     v = _vitals(frame)
     if v is None or "body_temperature" not in v:
         return None
-    c = v["body_temperature"]
+    g = v["body_temperature"]                    # a gauge {current, max} like health, not a plain number
+    if isinstance(g, dict) and "current" not in g:
+        return None                              # 0 °C body temperature isn't a reading, it's no reading
+    c = g["current"] if isinstance(g, dict) else float(g)
     tone = "warn" if (c < 33 or c > 40) else ("caution" if (c < 35 or c > 38.5) else "normal")
     return Reading(text=f"{c:.1f}", unit="°C", tone=tone)
 
