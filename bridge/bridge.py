@@ -46,7 +46,7 @@ try:
 except ImportError:                                       # older websockets
     from websockets import serve
 
-VERSION = "0.6.0-test2"
+VERSION = "0.6.0-test2b"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -156,9 +156,16 @@ async def page_messages(ws):
             clients.discard(ws)                          # (it doesn't want telemetry frames)
             panels.add(ws)
             await deck.catalog(ws)
-        elif await deck.message(ws, msg):
-            pass
-        elif "press" in msg:
+        else:
+            try:
+                handled = await deck.message(ws, msg)
+            except Exception as e:                       # one bad key must not drop the whole deck
+                log(f"stream deck message failed ({msg.get('deck')}, settings {msg.get('settings')}): "
+                    f"{type(e).__name__}: {e}")
+                continue
+            if handled:
+                continue
+        if "press" in msg:
             await handle_press(ws, str(msg["press"]), msg.get("ctx"))
 
 

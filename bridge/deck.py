@@ -308,7 +308,12 @@ async def _redraw():
     await _track_situation()
     for ws, d in list(decks.items()):
         for ctx, key in list(d["keys"].items()):
-            await _update_key(ws, ctx, key)
+            try:
+                await _update_key(ws, ctx, key)
+            except Exception as e:                # one bad key must not stop every other key updating
+                if not key.get("failed"):
+                    key["failed"] = True
+                    log(f"key {key.get('kind')} {key.get('settings')} can't be drawn: {type(e).__name__}: {e}")
 
 
 async def ticker():

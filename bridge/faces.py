@@ -767,8 +767,8 @@ def field_on(fid, message, cx):
 def field_state(fid, message, cx):
     """(on, moving, target) for SC Icon keys. moving = gear / VTOL deploying or retracting; target =
     where it's heading (True = down / on). on is None when there's nothing to go on."""
-    if fid not in FIELDS or "frame" not in message or message.get("status") != "live":
-        return None, False, None
+    if fid not in FIELDS or FIELDS[fid][2] is None or "frame" not in message or message.get("status") != "live":
+        return None, False, None            # "none" / "alerts" have no value to switch an icon on
     r = FIELDS[fid][2](message["frame"], cx)
     if r is None:
         return None, False, None
