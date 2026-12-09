@@ -30,7 +30,7 @@ PLUGIN_ID = "com.pinadesign.sctelemetry"
 LINKS = (("pinadesign.jp", "https://pinadesign.jp"),
          ("github.com/pinadesignjp/sc-telemetry", "https://github.com/pinadesignjp/sc-telemetry"))
 HERE = os.path.dirname(os.path.abspath(__file__))
-# where the plugin, the profile and the guides sit: next to the exe, or the repo while developing
+# where the plugin and the guides sit: next to the exe, or the repo while developing
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(HERE)
 
 # same colours as the Stream Deck keys (faces.py), on a slightly lifted black
@@ -81,12 +81,11 @@ class LogFile:
                 pass
 
 
-def find_files():
-    """The Stream Deck plugin and starter profile shipped with the app (None if not there)."""
+def find_plugin():
+    """The Stream Deck plugin shipped with the app (None if not there). Its XL profile comes inside it."""
     plugin = (glob.glob(os.path.join(APP_DIR, "*.streamDeckPlugin"))
               or glob.glob(os.path.join(APP_DIR, "streamdeck", "dist", "*.streamDeckPlugin")))
-    profiles = glob.glob(os.path.join(APP_DIR, "profiles", "*.streamDeckProfile"))
-    return (plugin[0] if plugin else None), (profiles[0] if profiles else None)
+    return plugin[0] if plugin else None
 
 
 def pick_font(root):
@@ -203,13 +202,9 @@ class App:
         self.deck_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
                                    wraplength=300)
         self.deck_state.pack(anchor="w")
-        self.plugin_file, self.profile_file = find_files()
-        self.b_profile = flat_button(deck_row, "Add profile", self.add_profile, self.f_small)
+        self.plugin_file = find_plugin()
         self.b_plugin = flat_button(deck_row, "Install plugin", self.install_plugin, self.f_small)
-        self.b_profile.pack(side="right", padx=(4, 10))
-        self.b_plugin.pack(side="right")
-        if not self.profile_file:
-            self.b_profile.configure(state="disabled")
+        self.b_plugin.pack(side="right", padx=(4, 10))
         if not self.plugin_file:
             self.b_plugin.configure(state="disabled")
 
@@ -308,10 +303,6 @@ class App:
     def install_plugin(self):
         self._log_line("opening the plugin file - the Stream Deck app asks to install it")
         winsys.open_path(self.plugin_file)
-
-    def add_profile(self):
-        self._log_line("opening the starter profile - the Stream Deck app adds it to its profiles")
-        winsys.open_path(self.profile_file)
 
     def open_recordings(self):
         os.makedirs(self.store.recordings, exist_ok=True)

@@ -9,8 +9,8 @@ The code in this repository is MIT licensed (see [LICENSE](LICENSE)). These part
   the MIT licence.
 
 - Images in docs/images/:
-  - screenshots (app.png, key-settings.png, alert-bridge-offline.png,
-    starter-layout.png) are licensed under Creative Commons Attribution 4.0
+  - screenshots (app.png, key-settings.png, alert-bridge-offline.png) are
+    licensed under Creative Commons Attribution 4.0
     (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/),
     credit "pinadesign";
   - the photo deck.jpg is (c) 2026 pinadesign, all rights reserved. The

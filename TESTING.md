@@ -6,7 +6,7 @@ and report what was wrong, missing or hard to read.
 ## First run checklist
 
 1. Open `SC Telemetry.exe`. **Settings → Enable telemetry**, then restart the RSI Launcher completely.
-2. **Install plugin**, **Add profile** (or set up a few keys yourself).
+2. **Install plugin**. On a Stream Deck XL, say **yes** when Stream Deck offers the **SC Telemetry XL** profile.
 3. Put **one key on Shows: Alerts** — it tells you what's going on when other keys are dark.
 4. **DEMO** first: the keys should move with made-up flight data.
 5. **START**, start Star Citizen, spawn in. The Alerts key should go
@@ -18,7 +18,8 @@ and report what was wrong, missing or hard to read.
 - Toggles: lights, gear, VTOL, cruise, coupled — press them on the deck and in the game; does the key follow?
 - Custom keys: something you use a lot (ATC, helmet, …).
 - On foot / EVA: oxygen, health, food & water.
-- Other ships, other seats (co-pilot, turret) — what shows, what goes dark?
+- Other ships, other seats (co-pilot, turret, remote turret) — what shows, what goes dark?
+- Auto paging (XL): sit down, stand up, take a turret seat — does the deck follow? Wrong page anywhere?
 - A key or style you wish existed.
 
 ## Recording a session (very helpful)

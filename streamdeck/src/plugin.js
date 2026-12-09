@@ -8,7 +8,7 @@ import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
 const PROTO = 3;
-const PLUGIN_VERSION = "0.6.0-test3";
+const PLUGIN_VERSION = "0.6.0";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
@@ -201,22 +201,25 @@ function loadPageCfg(s) {
 		pages: { flight: n(p.flight, 1), foot: n(p.foot, 2), gunner: n(p.gunner, 3) } };
 }
 
-function autoFace() {
-	const on = pageCfg.auto;
+// manual = this deck type has no bundled profile: the key shows where you are, but never switches pages
+function autoFace(manual = false) {
+	const on = pageCfg.auto && !manual;
 	const name = situation ? SITUATIONS[situation] : "— —";
 	const size = name.length >= 6 ? 27 : 34;        // FLIGHT, TURRET, ON FOOT fit with a margin
 	const col = !situation ? "#4a5a4e" : on ? "#3cff6e" : "#e6efe8";
+	const foot = manual ? "MANUAL" : on ? "AUTO ON" : "AUTO OFF";
 	const font = "'Bahnschrift SemiCondensed', Bahnschrift, 'Arial Narrow', sans-serif";
 	const t = (y, txt, sz, fill, w = 600, ls = 0) =>
 		`<text x="72" y="${y}" fill="${fill}" font-family="${font}" font-size="${sz}" font-weight="${w}" letter-spacing="${ls}" text-anchor="middle">${txt}</text>`;
 	return svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect width="144" height="144" fill="#000"/>` +
 		t(30, "AUTO PAGE", 17, "#9fb8a4", 600, 1.5) + t(84, name, size, col, 700) +
-		t(124, on ? "AUTO ON" : "AUTO OFF", 16, on ? "#3cff6e" : "#4a5a4e", 600, 1) + `</svg>`);
+		t(124, foot, 16, on ? "#3cff6e" : "#4a5a4e", 600, 1) + `</svg>`);
 }
 
+const isManual = (action) => !PROFILES[action.device.type];
+
 function drawAutoKeys() {
-	const img = autoFace();
-	for (const a of autoKeys.values()) a.setImage(img).catch(() => {});
+	for (const a of autoKeys.values()) a.setImage(autoFace(isManual(a))).catch(() => {});
 }
 
 function onSituation(sit) {
@@ -241,14 +244,15 @@ class ScAutoPage extends SingletonAction {
 
 	onWillAppear(ev) {
 		autoKeys.set(ev.action.id, ev.action);
-		ev.action.setImage(autoFace()).catch(() => {});
+		ev.action.setImage(autoFace(isManual(ev.action))).catch(() => {});
 	}
 
 	onWillDisappear(ev) {
 		autoKeys.delete(ev.action.id);
 	}
 
-	async onKeyDown() {
+	async onKeyDown(ev) {
+		if (isManual(ev.action)) return;             // no bundled profile for this deck: nothing to switch
 		pageCfg.auto = !pageCfg.auto;
 		if (pageCfg.auto) lastSwitched = null;      // turning it back on jumps to the current situation
 		await streamDeck.settings.setGlobalSettings(pageCfg).catch(() => {});

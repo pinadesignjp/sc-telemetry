@@ -4,7 +4,7 @@ Live Star Citizen telemetry on an Elgato Stream Deck. Keys show your ship and ch
 (altitude, vertical speed, gear, lights, IFCS modes, fuel, oxygen, food & water…) and can press
 game actions, with a single **Alerts** key that tells you when something needs attention.
 
-![The starter layout on a Stream Deck XL during a flight](docs/images/deck.jpg)
+![SC Telemetry on a Stream Deck XL during a flight](docs/images/deck.jpg)
 
 > **Early fan project — free and open source (MIT), no warranty.** Expect rough edges; bugs and ideas go
 > to [GitHub Issues](https://github.com/pinadesignjp/sc-telemetry/issues) (see [TESTING.md](TESTING.md) for
@@ -31,7 +31,7 @@ Star Citizen ──(local telemetry, 127.0.0.1:2942)──▶ SC Telemetry bridg
 ## What you need
 
 - Windows 10 or 11
-- An Elgato Stream Deck (the starter layout is for the **XL**, 32 keys; the plugin works on any model)
+- An Elgato Stream Deck (the bundled profile is for the **XL**, 32 keys; the plugin works on any model)
 - **Stream Deck app 7.1 or newer**
 - Star Citizen **LIVE 4.x**, with telemetry switched on (step 3)
 
@@ -39,8 +39,8 @@ Star Citizen ──(local telemetry, 127.0.0.1:2942)──▶ SC Telemetry bridg
 
 ### 1. Get the package
 Download the latest **SC-Telemetry-….zip** from this repo's **Releases** page and unzip it somewhere
-permanent, e.g. `Documents\SC-Telemetry`. Inside: **`SC Telemetry.exe`**, the Stream Deck plugin, the
-starter profile and these guides.
+permanent, e.g. `Documents\SC-Telemetry`. Inside: **`SC Telemetry.exe`**, the Stream Deck plugin (with
+the SC Telemetry XL profile inside it) and these guides.
 
 ### 2. Open the app
 Double-click **`SC Telemetry.exe`**.
@@ -60,11 +60,14 @@ including the tray icon — and start it again. A launcher that was already open
 **Is Star Citizen installed somewhere else?** Set **Settings → Star Citizen folder** (the one that contains
 `LIVE`). The app only needs it to read your keyboard rebinds. PTU players: **Channel → PTU**.
 
-### 4. Install the plugin and the starter layout
-In the app's **Stream Deck** row: **Install plugin** (the Stream Deck app asks to install it; you'll find
-**SC Telemetry → SC Key** in its action list), then **Add profile** for the starter layout (optional — see
-[the layout](#the-starter-layout) below). Double-clicking the `.streamDeckPlugin` and
-`profiles\….streamDeckProfile` files does the same.
+### 4. Install the plugin
+In the app's **Stream Deck** row: **Install plugin** (or double-click the `.streamDeckPlugin` file). The
+Stream Deck app asks to install it; you'll find **SC Telemetry → SC Key** in its action list.
+
+**Stream Deck XL:** during the install, Stream Deck also asks whether to add the **SC Telemetry XL**
+profile — **say yes**. Automatic page switching only works in that profile. Missed the prompt? Uninstall the
+plugin and install it again to get it back. (Double-clicking a `.streamDeckProfile` file doesn't do the same
+thing: that makes your own copy, which the plugin isn't allowed to switch.)
 
 ### 5. Try it
 Press **DEMO**: made-up flight data, the keys should move. No keys are pressed in demo mode.
@@ -158,8 +161,8 @@ Tap and Hold work exactly as on SC Key. Prefer live text (amber while moving, gr
 ## Pages: flight, on foot, turret
 
 The plugin comes with an **SC Telemetry XL** profile with three pages — **flight**, **on foot** and
-**turret**. Installing the plugin adds it to your profiles without switching to it; pick it in the Stream
-Deck app's profile list.
+**turret**. Installing the plugin adds it to your profiles (say yes when asked) without switching to it;
+pick it in the Stream Deck app's profile list.
 
 - **By hand:** the page keys in the profile (Stream Deck's own *Go to Page* / *Next Page* actions) work any time.
 - **Automatically:** the **SC Auto Page** key shows where you are (FLIGHT / ON FOOT / TURRET) and flips the
@@ -169,8 +172,11 @@ Deck app's profile list.
 - Auto paging only works in the **SC Telemetry XL** profile that came with the plugin (Stream Deck only lets a
   plugin switch its own profiles) and only on a deck where an Auto Page key is showing — so keep one on every
   page. On a different profile (Discord, OBS…) nothing ever pulls you back.
-- Other Stream Deck sizes: no bundled layout yet, so no auto paging — manual pages work as normal. A layout
-  for your model is very welcome (export it from the Stream Deck app and open an issue).
+- **Other Stream Deck models** (MK.2, Mini, Neo, +, Studio…): all keys work, but there's no bundled
+  layout yet, so no auto paging. The Auto Page key still shows where you are, with **MANUAL** at the bottom;
+  switch pages with Stream Deck's own page keys. **A three-page layout for your model is very welcome** —
+  export it from the Stream Deck app and open an issue, and it can ship with the plugin so auto paging works
+  on your deck too.
 - **DEMO** mode walks through all three situations every two minutes (a landing as pilot, 30 s on foot,
   30 s in a turret), so you can watch it switch without the game.
 
@@ -196,18 +202,23 @@ and anything else that needs attention — one message at a time, most important
 
 The pressed key itself flashes white when the press went through, red when it didn't.
 
-## The starter layout
+## The SC Telemetry XL profile
 
-`profiles\PD SC Streamdeck XL.streamDeckProfile` (XL, one page):
+Installed with the plugin (Stream Deck XL). It's a starting point: change, add and move keys as you like.
+The bottom row is the same on every page: **ALERTS** on the left, then **AUTO PAGE** and the page keys
+(**TURRET · GND · FLT**).
 
-![The starter layout in the Stream Deck app](docs/images/starter-layout.png)
+**Page 1 — FLIGHT**
 
 | | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
-| **1** | ALT | HEADING | G | G-COMP ⚑ | COUPLED | NAV/SCM | GEAR | GEAR |
-| **2** | V/S arrow | V/S | SPEED | CRUISE | SPD LIM ⚑ | · | VTOL | LIGHTS |
-| **3** | QT FUEL | HYDROGEN | BOOST | · | · | · | · | · |
-| **4** | ALERTS | · | HEALTH | HEART | FOOD + WATER | · | HELMET ✎ | ATC ✎ |
+| **1** | ALT | HEADING | G | STAB ⚑ | COUPLED | NAV/SCM | GEAR | GEAR |
+| **2** | V/S arrow | V/S | SPEED | G-COMP ⚑ | SPD LIM ⚑ | · | VTOL | LIGHTS |
+| **3** | QT FUEL | HYDROGEN | BOOST | · | CRUISE | · | HELMET ✎ | ATC ✎ |
+
+**Page 2 — ON FOOT:** outside temperature, breathable air, pressure, oxygen, body temperature, health,
+heart rate, food + water, HELMET ✎.
+**Page 3 — TURRET:** light amplification — plenty of room for your own turret keys.
 
 ⚑ unbound in SC by default — bind it in SC or the key reports NOT BOUND.
 ✎ custom keys (`lalt+h`, `lalt+n`) from the author's own setup — check your binds and edit the key.
@@ -234,7 +245,8 @@ keeps its own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with t
 - No quantum spool / jump state, no quantum fuel, no salvage/mining/turret modes, no helmet state in the
   telemetry. Keys never fake data: missing values show "— —".
 - Key presses go to Star Citizen only while it's the foreground window.
-- One Stream Deck profile page; automatic page switching (on foot / flying / turret) is planned.
+- Automatic page switching needs the bundled profile, so for now only on the Stream Deck XL (see
+  [Pages](#pages-flight-on-foot-turret)).
 
 ## Updating
 
@@ -242,6 +254,10 @@ Download the new release zip, close the app, replace the folder, open the new `S
 **Install plugin** again. Your keys and their settings stay — they live in the Stream Deck app — and so do
 the app's settings. **Always use the app and plugin from the same release.**
 If you used *Start the app with Windows* and moved the folder, untick and tick it again in Settings.
+- **Edited the SC Telemetry XL profile?** Export a copy from the Stream Deck app before updating, in case a
+  plugin update brings back the original.
+- **Coming from 0.5 on an XL:** the old one-page starter you imported is a normal profile of yours — keep it or
+  delete it. Auto paging uses the new **SC Telemetry XL** profile.
 
 ## Running from source (developers)
 

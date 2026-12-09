@@ -1,7 +1,7 @@
 # Builds the release package on a Windows runner:
 #   - SC Telemetry.exe, the app (PyInstaller, so users need no Python; the bridge runs inside it)
 #   - the Stream Deck plugin (.streamDeckPlugin)
-#   - one zip with those, the profiles and the guides (the .bat files stay in the repo for developers)
+#   - one zip with those and the guides; the XL profile ships inside the plugin (the .bat files stay in the repo for developers)
 # Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
 # "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
 name: Build release package
@@ -66,11 +66,10 @@ jobs:
           $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
           $name = "SC-Telemetry-$ver"
           $out = "package/$name"
-          New-Item -ItemType Directory -Force "$out/profiles" | Out-Null
+          New-Item -ItemType Directory -Force "$out" | Out-Null
           Copy-Item "dist/SC Telemetry.exe" "$out/"
           Copy-Item streamdeck/dist/*.streamDeckPlugin "$out/"
           Copy-Item README.md, TESTING.md, LICENSE, NOTICE.md, THIRD_PARTY_NOTICES.md, third-party-licenses.txt "$out/"
-          Copy-Item profiles/* "$out/profiles/" -ErrorAction SilentlyContinue
           Copy-Item docs "$out/docs" -Recurse -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out" -DestinationPath "package/$name.zip"
           "ZIP=package/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
