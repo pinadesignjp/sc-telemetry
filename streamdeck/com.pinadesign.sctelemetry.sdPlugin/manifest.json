@@ -1,6 +1,6 @@
 {
 	"Name": "SC Telemetry",
-	"Version": "0.5.99.2",
+	"Version": "0.5.99.3",
 	"Author": "pinadesign",
 	"Actions": [
 		{
@@ -61,6 +61,14 @@
 				}
 			],
 			"PropertyInspectorPath": "ui/sc-autopage.html"
+		}
+	],
+	"Profiles": [
+		{
+			"Name": "profiles/SC Telemetry XL",
+			"DeviceType": 2,
+			"DontAutoSwitchWhenInstalled": true,
+			"Readonly": false
 		}
 	],
 	"Category": "SC Telemetry",

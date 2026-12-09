@@ -8,7 +8,7 @@ import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
 const PROTO = 3;
-const PLUGIN_VERSION = "0.6.0-test1b";
+const PLUGIN_VERSION = "0.6.0-test3";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;
@@ -187,7 +187,7 @@ class ScIcon extends ScKey {
 // Stream Deck only lets a plugin switch to profiles that ship with it (manifest "Profiles"), one per
 // device type. Pages are switched only on a device where an Auto Page key is showing right now, so a
 // user on another profile (Discord, OBS...) is never pulled back into the SC profile.
-const PROFILES = { 2: "SC Telemetry XL" };           // DeviceType -> bundled profile name (2 = XL)
+const PROFILES = { 2: "profiles/SC Telemetry XL" };  // DeviceType -> manifest Profiles "Name" (path, no extension; 2 = XL)
 const SITUATIONS = { flight: "FLIGHT", foot: "ON FOOT", gunner: "TURRET" };
 const autoKeys = new Map();                         // context id -> action
 let situation = null;                               // last situation from the bridge
