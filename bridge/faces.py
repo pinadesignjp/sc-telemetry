@@ -747,15 +747,26 @@ def catalog_fields():
 
 def situation(message):
     """Where the player is, for automatic Stream Deck pages: "flight" (seated, not a gunner),
-    "gunner" (seated in a turret / gunner seat), "foot" (on foot or EVA), None (no telemetry)."""
+    "gunner" (seated in a turret / gunner seat), "foot" (on foot or EVA), None (no telemetry).
+
+    Gunner, any of:
+      - crew role GUNNER (manned turrets, e.g. Perseus MannedTurret_Top / _Bottom)
+      - seat name mentions a gunner or turret: remote turret stations report crew role CREW, not
+        GUNNER (4.10, Constellation Mk V: Gunner_SeatDashboard / Gunner_Right_SeatDashboard)
+      - a "turret" section in the frame (sent while a turret is being operated)"""
     if "frame" not in message or message.get("status") != "live":
         return None
-    st = _get(message["frame"], "actor", "state") or {}
+    frame = message["frame"]
+    st = _get(frame, "actor", "state") or {}
     loc = str(st.get("locomotion") or "").replace("ACTOR_LOCOMOTION_STATE_", "")
     if loc in ("ON_FOOT", "EVA"):
         return "foot"
     if loc == "SEATED":
-        return "gunner" if str(st.get("crew_role") or "").endswith("GUNNER") else "flight"
+        seat = str(st.get("seat_name") or "").lower()
+        if (str(st.get("crew_role") or "").endswith("GUNNER") or "gunner" in seat or "turret" in seat
+                or "turret" in frame):
+            return "gunner"
+        return "flight"
     return None
 
 
