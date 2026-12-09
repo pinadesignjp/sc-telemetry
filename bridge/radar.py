@@ -56,7 +56,7 @@ class RadarOut:
     dropout: bool              # a dropout is in progress
     height: float | None       # metres above the ground: 0 when landed, gear height with the gear down,
                                # radar minus the parked offset (never below 0) with the gear up; None = unknown
-    gear_down: bool            # gear DEPLOYING / DEPLOYED / RETRACTING (radar measures from the gear)
+    gear_down: bool            # gear DEPLOYING / DEPLOYED (radar measures from the gear)
     landed: bool
     ship: str | None           # class_name
     offset: float              # parked offset used for this ship (0 until learned)
@@ -113,7 +113,11 @@ class RadarTracker:
                 self.offsets_changed = True
         off = self.offsets.get(cls, 0.0)
 
-        gear_down = gear != "RETRACTED"
+        # The radar origin moves the moment the gear starts moving, not when it finishes:
+        # RETRACTING already measures from the reference point (Connie 7.2 -> 21.9 m at the
+        # start of RETRACTING), DEPLOYING already from the gear (287.1 -> 272.1 m).
+        # (Recording 2026-12-09.)
+        gear_down = gear in ("DEPLOYING", "DEPLOYED")
         if radar is None:
             height = None
         elif landed:
