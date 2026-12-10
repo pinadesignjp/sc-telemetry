@@ -968,7 +968,10 @@ function press(side, k) {
   st.armed = null;
   send(typeof o.action === "function" ? o.action() : o.action, side);
 }
-for (const side of ["L", "R"]) document.getElementById(side).addEventListener("click", e => {
+// pointerdown, not click: the panel redraws ~15x/s and replaces the buttons, so a click (press and release on the
+// same element) almost never survives. Acting on press also suits a cockpit button and works for mouse, pen and touch.
+for (const side of ["L", "R"]) document.getElementById(side).addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;                     // primary button / touch / pen only
   const t = e.target.closest(".osb"); t && press(side, +t.dataset.k);
 });
 
