@@ -133,7 +133,8 @@ def stop_recording():
 # ===== voice: landing callouts + warnings, spoken here once for every client =====
 SETTINGS_FILE = "hub-settings.json"      # in the app's data folder: callout mute, learned radar offsets
 voice = {"enabled": False, "player": None, "radar": None, "calls": None, "muted": False,
-         "height": None, "warning": None, "landed": False, "gear_down": False, "path": None}
+         "height": None, "warning": None, "landed": False, "gear_down": False, "path": None,
+         "radar_m": None, "dropout": False}
 
 
 def _load_settings():
@@ -166,7 +167,7 @@ def init_voice(no_voice=False):
     d = _load_settings() if voice["path"] else {}
     offsets = {k: float(v) for k, v in (d.get("radar_offsets") or {}).items() if isinstance(v, (int, float))}
     voice.update(muted=bool(d.get("callouts_muted", False)), radar=RadarTracker(offsets=offsets),
-                 height=None, warning=None, landed=False, gear_down=False)
+                 height=None, warning=None, landed=False, gear_down=False, radar_m=None, dropout=False)
     folder = os.path.join(MFD_DIR, "callouts")
     voice["player"] = audio.Player(folder, callouts.SLOTS, log=log)
     have = voice["player"].available()
@@ -187,10 +188,11 @@ def init_voice(no_voice=False):
 
 def hub_state():
     """What pages get in every message's "hub" section (names follow the protocol draft's hub.* variables)."""
-    h = voice["height"]
+    h, r = voice["height"], voice["radar_m"]
     return {"callout": {"audio": voice["enabled"], "muted": voice["muted"]},
             "height": None if h is None else round(h, 2), "warning": voice["warning"],
-            "landed": voice["landed"], "gear_down": voice["gear_down"]}
+            "landed": voice["landed"], "gear_down": voice["gear_down"],
+            "radar": None if r is None else round(r, 2), "dropout": voice["dropout"]}
 
 
 def track_voice(frame):
@@ -200,7 +202,7 @@ def track_voice(frame):
     now = time.monotonic()
     ro = voice["radar"].update(frame, now)
     out = voice["calls"].update(frame, ro, now)
-    voice.update(height=ro.height, landed=ro.landed, gear_down=ro.gear_down,
+    voice.update(height=ro.height, landed=ro.landed, gear_down=ro.gear_down, radar_m=ro.radar, dropout=ro.dropout,
                  warning="check_gear" if out.check_gear else "sink_rate" if out.sink_rate else None)
     if out.play and voice["enabled"]:
         voice["player"].play(out.play)
@@ -250,7 +252,7 @@ async def broadcast(message):
         except Exception as e:                           # the voice must never stop the frames
             log(f"voice: {type(e).__name__}: {e}")
     else:
-        voice.update(height=None, warning=None)
+        voice.update(height=None, warning=None, radar_m=None, dropout=False)
     message["hub"] = hub_state()
     latest = message
     hub["game"] = message.get("status")

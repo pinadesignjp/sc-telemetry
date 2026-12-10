@@ -240,6 +240,10 @@ let link = "connecting", F = null, lastFrame = 0, fps = 0, fpsCount = 0, ws;
 // (older bridge / app) this page plays its own callouts as before.
 let hubSt = null;
 const hubVoice = () => !!(hubSt && hubSt.callout && hubSt.callout.audio);
+// Newer bridges also send their filtered radar + height (radar.py: same dropout filter, parked offset learned at
+// rest and kept across restarts). With those, this page uses them instead of its own copy, so the GND page, the
+// tapes and the voice all agree.
+const hubRadar = () => !!(hubSt && "radar" in hubSt);
 const g = path => path.split(".").reduce((a, k) => (a == null ? undefined : a[k]), F);
 const V = p => g("vehicle.state." + p);
 const avail = p => { const a = V("flight.settings." + p); return a ? { e: !!a.enabled, a: !!a.active } : null; };
@@ -708,8 +712,8 @@ const num = v => (v == null || v > 1e30 ? null : +v);         // 3.4e38 = "no re
 // while the ship is low over high ground. Over the sea radar = altitude legitimately, but it gets there smoothly, so
 // only a jump starts a dropout. During one, radarAlt() returns null (tapes show no reading) and the LAND logic treats
 // height as unknown. After RALT_ECHO_MAX_MS the reading is believed (e.g. flew off a cliff over water).
-const radarEcho = () => st.radar.echo;
-const radarAlt = () => (st.radar.echo ? null : num(V("flight.instruments.radar_altitude")));
+const radarEcho = () => (hubRadar() ? !!hubSt.dropout : st.radar.echo);
+const radarAlt = () => (hubRadar() ? hubSt.radar : st.radar.echo ? null : num(V("flight.instruments.radar_altitude")));
 function trackRadar() {
   const R = st.radar, now = performance.now();
   const ra = num(V("flight.instruments.radar_altitude")), alt = num(V("flight.instruments.altitude"));
@@ -835,7 +839,8 @@ function trackTerrain() {
   if (gear !== tr.gearWas) { tr.gearWas = gear; tr.gearT = now; }       // radar origin moves when the gear moves: no edges then
   const ra = radarAlt();
   if (ra == null || ra > 1000) { tr.lastG = null; tr.hNow = null; return; }
-  const h = landed ? 0 : gearUp(gear) ? Math.max(0, ra - (co.off[tr.cls()] || 0)) : ra;
+  const h = hubRadar() ? hubSt.height : landed ? 0 : gearUp(gear) ? Math.max(0, ra - (co.off[tr.cls()] || 0)) : ra;
+  if (h == null) { tr.lastG = null; tr.hNow = null; return; }
   const gnd = tr.z - h;
   tr.hNow = h;
   if (tr.lastG && now - tr.gearT > 1500 && !landed) {
