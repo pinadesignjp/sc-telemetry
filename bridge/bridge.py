@@ -8,6 +8,9 @@ actionmaps.xml (see keys.py). --dry-run logs presses without sending anything.
 
 Setup, once:
     py -m pip install grpcio websockets
+Landing callouts and warnings are spoken by the bridge (radar.py + callouts.py + audio.py, sounds from
+../mfd/callouts); pages get the height, the warning and the mute state in a "hub" section of every message
+and toggle mute with {"op": "toggle", "var": "hub.callout.muted"}. --no-voice leaves the voice to the pages.
 Run (from this folder):
     py bridge.py                 real game, 127.0.0.1:2942
 The MFD panel is also served over http on the same port: http://127.0.0.1:8765/mfd/
@@ -27,6 +30,7 @@ Options:
     --speed N                    replay speed (default 1 = real time); --start SECONDS to skip ahead
     --loop N                     replay only N seconds from --start, over and over (photo mode)
     --freeze                     hold the single frame at --start (still photo mode)
+    --no-voice                   don't speak callouts/warnings here (pages play their own, as before)
     --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
                                  By default only native programs and file:// pages may connect.
 Stop with Ctrl+C.
@@ -42,8 +46,12 @@ import os
 import sys
 import time
 
+import audio
+import callouts
 import deck
 import keys
+import winsys
+from radar import RadarTracker
 
 try:
     from websockets.asyncio.server import serve          # websockets 13+
@@ -122,8 +130,126 @@ def stop_recording():
     hub["recording"] = None
 
 
+# ===== voice: landing callouts + warnings, spoken here once for every client =====
+SETTINGS_FILE = "hub-settings.json"      # in the app's data folder: callout mute, learned radar offsets
+voice = {"enabled": False, "player": None, "radar": None, "calls": None, "muted": False,
+         "height": None, "warning": None, "landed": False, "gear_down": False, "path": None}
+
+
+def _load_settings():
+    try:
+        with open(voice["path"], encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_settings():
+    if not voice["path"]:
+        return
+    d = {"callouts_muted": voice["muted"], "radar_offsets": voice["radar"].offsets if voice["radar"] else {}}
+    try:
+        tmp = voice["path"] + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1)
+        os.replace(tmp, voice["path"])
+    except OSError as e:
+        log(f"couldn't save {voice['path']}: {e}")
+
+
+def init_voice(no_voice=False):
+    try:
+        voice["path"] = os.path.join(winsys.data_dir(), SETTINGS_FILE)
+    except OSError:
+        voice["path"] = None
+    d = _load_settings() if voice["path"] else {}
+    offsets = {k: float(v) for k, v in (d.get("radar_offsets") or {}).items() if isinstance(v, (int, float))}
+    voice.update(muted=bool(d.get("callouts_muted", False)), radar=RadarTracker(offsets=offsets),
+                 height=None, warning=None, landed=False, gear_down=False)
+    folder = os.path.join(MFD_DIR, "callouts")
+    voice["player"] = audio.Player(folder, callouts.SLOTS, log=log)
+    have = voice["player"].available()
+    voice["calls"] = callouts.CalloutTracker(available=have)
+    voice["player"].muted = voice["muted"]
+    if no_voice:
+        voice["enabled"] = False
+        log("voice: off (--no-voice) - pages play their own callouts")
+    elif not have:
+        voice["enabled"] = False
+        log(f"voice: no sounds in {folder} - pages play their own callouts")
+    else:
+        voice["enabled"] = True
+        log(f"voice: {len(have)} sounds from {folder}" + (" (MUTED)" if voice["muted"] else ""))
+    if offsets:
+        log("radar offsets: " + ", ".join(f"{k} {v} m" for k, v in sorted(offsets.items())))
+
+
+def hub_state():
+    """What pages get in every message's "hub" section (names follow the protocol draft's hub.* variables)."""
+    h = voice["height"]
+    return {"callout": {"audio": voice["enabled"], "muted": voice["muted"]},
+            "height": None if h is None else round(h, 2), "warning": voice["warning"],
+            "landed": voice["landed"], "gear_down": voice["gear_down"]}
+
+
+def track_voice(frame):
+    """Run radar + callouts on one frame and speak what's due."""
+    if voice["radar"] is None:
+        return
+    now = time.monotonic()
+    ro = voice["radar"].update(frame, now)
+    out = voice["calls"].update(frame, ro, now)
+    voice.update(height=ro.height, landed=ro.landed, gear_down=ro.gear_down,
+                 warning="check_gear" if out.check_gear else "sink_rate" if out.sink_rate else None)
+    if out.play and voice["enabled"]:
+        voice["player"].play(out.play)
+    if voice["radar"].offsets_changed:
+        voice["radar"].offsets_changed = False
+        log(f"radar offset learned: {ro.ship} {ro.offset} m")
+        _save_settings()
+
+
+async def set_muted(muted):
+    voice["muted"] = voice["player"].muted = bool(muted)
+    _save_settings()
+    log("callouts " + ("muted" if muted else "on"))
+    if not muted and voice["enabled"]:                   # sound check: the lowest callout there is
+        hs = [h for h in callouts.CALLOUTS if str(h) in voice["player"].available()]
+        if hs:
+            voice["player"].play(str(min(hs)), test=True)
+    data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
+    for ws in list(clients):                              # pages see the change at once, even with no frames
+        try:
+            await ws.send(data)
+        except Exception:
+            pass
+
+
+async def hub_op(ws, msg):
+    """The first protocol ops (see the protocol draft): set / toggle the callout mute."""
+    op, var = msg.get("op"), msg.get("var")
+    if var != "hub.callout.muted" or op not in ("set", "toggle"):
+        reply = {"op": "error", "id": msg.get("id"), "err": "unknown_var" if op in ("set", "toggle") else "unknown_op"}
+    else:
+        await set_muted(not voice["muted"] if op == "toggle" else bool(msg.get("value")))
+        reply = {"op": "ack", "id": msg.get("id"), "ok": True}
+    try:
+        await ws.send(json.dumps(reply))
+    except Exception:
+        pass
+
+
 async def broadcast(message):
     global latest
+    if "frame" in message:
+        try:
+            track_voice(message["frame"])
+        except Exception as e:                           # the voice must never stop the frames
+            log(f"voice: {type(e).__name__}: {e}")
+    else:
+        voice.update(height=None, warning=None)
+    message["hub"] = hub_state()
     latest = message
     hub["game"] = message.get("status")
     if clients:
@@ -238,6 +364,9 @@ async def page_messages(ws):
         try:
             msg = json.loads(raw)
         except ValueError:
+            continue
+        if "op" in msg:                                  # protocol ops (first: callout mute)
+            await hub_op(ws, msg)
             continue
         if msg.get("hello") == "streamdeck":             # a Stream Deck plugin, not an MFD page
             clients.discard(ws)
@@ -579,6 +708,7 @@ def parse_args(argv=None):
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--loop", type=float, default=0.0)
     ap.add_argument("--freeze", action="store_true")
+    ap.add_argument("--no-voice", action="store_true")              # pages play callouts themselves
     ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
     return ap.parse_args(argv)
 
@@ -623,6 +753,7 @@ async def _run(args, here):
         log(f"also accepting connections from: {', '.join(sorted(map(str, extra)))}")
     config["binds"] = keys.load_binds(args.actionmaps or keys.default_actionmaps(args.channel, args.sc_dir), log)
     keys.bind_report(config["binds"], log)
+    init_voice(getattr(args, "no_voice", False))
     if args.dry_run:
         log("TEST MODE: presses are logged, no keys are sent")
 

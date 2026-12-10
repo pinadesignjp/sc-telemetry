@@ -232,6 +232,10 @@ const RALT_ECHO_MAX_MS = 25000; // longest dropout seen was 19 s; after this, be
 
 // ===== telemetry =====
 let link = "connecting", F = null, lastFrame = 0, fps = 0, fpsCount = 0, ws;
+// The bridge's "hub" section (newer bridges): it speaks the callouts itself and owns the mute. Without it
+// (older bridge / app) this page plays its own callouts as before.
+let hubSt = null;
+const hubVoice = () => !!(hubSt && hubSt.callout && hubSt.callout.audio);
 const g = path => path.split(".").reduce((a, k) => (a == null ? undefined : a[k]), F);
 const V = p => g("vehicle.state." + p);
 const avail = p => { const a = V("flight.settings." + p); return a ? { e: !!a.enabled, a: !!a.active } : null; };
@@ -241,10 +245,13 @@ const dep = s => (s || "").replace("VEHICLE_COMPONENT_DEPLOYMENT_STATE_", "");
 function connect() {
   ws = new WebSocket(WS_URL);
   ws.onopen = () => { link = "bridge"; };
-  ws.onclose = () => { link = "nobridge"; F = null; setTimeout(connect, 2000); };
+  ws.onclose = () => { link = "nobridge"; F = null; hubSt = null; setTimeout(connect, 2000); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.ack) { onAck(m); return; }
+    if (m.op) return;                                          // protocol replies (ack / error for the mute toggle)
+    if (m.hub) hubSt = m.hub;
+    if (!("status" in m)) return;                              // hub-only update (mute changed)
     link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
     if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); }
   };
@@ -328,8 +335,11 @@ const OSB = {
     16: flag("CRUISE", () => !!(avail("ifcs_cruise_mode") || {}).e, "v_ifcs_throttle_swap_mode"),
     15: { label: "AUTO", sub: () => (st.flt.pin ? "" : "ON"), lit: () => !st.flt.pin, fn: () => (st.flt.pin = null) },
     14: modeBtn("LAND"), 13: modeBtn("ATMO"), 12: modeBtn("SPACE"),
-    11: { label: "CALLOUT", sub: () => (co.blocked ? "NO AUDIO" : co.muted ? "MUTED" : "ON"), lit: () => !co.muted && !co.blocked,
-          fn: () => {                     // unmuting plays one callout as a sound check
+    11: { label: "CALLOUT",
+          sub: () => (hubVoice() ? (hubSt.callout.muted ? "MUTED" : "ON") : co.blocked ? "NO AUDIO" : co.muted ? "MUTED" : "ON"),
+          lit: () => (hubVoice() ? !hubSt.callout.muted : !co.muted && !co.blocked),
+          fn: () => {                     // unmuting plays one callout as a sound check (the bridge does that itself)
+            if (hubVoice()) { ws && ws.readyState === 1 && ws.send(JSON.stringify({ op: "toggle", var: "hub.callout.muted" })); return; }
             co.muted = !co.muted; store.set("callouts.muted", co.muted);
             if (!co.muted) { const hs = CALLOUTS.filter(t => coAudio[t]); hs.length && playCallout(Math.min(...hs), true); }
           } },
@@ -547,7 +557,9 @@ const BODY = {
     const gear = dep(V("flight.state.gear")), vtol = dep(V("flight.state.vtol"));
     const doors = V("doors");
     const rPct = noRa ? 0 : Math.min(1, ra / RMAX) * 100, v = Math.max(-VMAX, Math.min(VMAX, vs)), vPct = (Math.abs(v) / VMAX) * 50;
-    const sink = co.sinkNow, gearWarn = co.gearNow;        // same rules as the voice warnings (trackCallouts)
+    // same rules as the voice warnings: the bridge's when it speaks them, else this page's own (trackCallouts)
+    const sink = hubVoice() ? hubSt.warning === "sink_rate" : co.sinkNow;
+    const gearWarn = hubVoice() ? hubSt.warning === "check_gear" : co.gearNow;
     const cls = s => s === "DEPLOYED" ? "dep" : /ING$/.test(s) ? "mov" : "";
     return `<div class="land">
       <div class="tape"><div class="lbl">R-ALT m</div><div class="fill" style="height:calc(${rPct}% - 4px)"></div>
@@ -588,6 +600,7 @@ for (const h of [...CALLOUTS, "sink-rate", "check-gear"]) {
 }
 const isWarn = h => typeof h === "string";
 function playCallout(h, test) {
+  if (hubVoice()) return;                                      // the bridge speaks; pages stay quiet (no echo)
   const a = coAudio[h];
   if (!a || (co.muted && !test)) return;
   const busy = co.playing && !co.playing.paused && !co.playing.ended;
