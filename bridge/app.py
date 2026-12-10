@@ -9,6 +9,7 @@ full log goes to app.log in the data folder (%APPDATA%\\SC Telemetry).
     py app.py --selftest FILE no window: start the bridge in demo mode, check frames arrive, write
                               the result to FILE and exit (0 = fine). Used by the release build.
 """
+import asyncio
 import glob
 import json
 import os
@@ -21,9 +22,12 @@ import tkinter as tk
 import urllib.request
 from tkinter import filedialog, font as tkfont
 
+import audio
 import bridge
+import callouts
 import cockpit
 import ffb
+import sounds
 import hub as hubmod
 import keys
 import winsys
@@ -216,6 +220,22 @@ class App:
                              justify="left", wraplength=490)
         self.hint.pack(fill="x")
 
+        # voice: landing callouts + warnings, spoken by the hub
+        vsec = self._section("VOICE")
+        vrow = tk.Frame(vsec, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        vrow.pack(fill="x", pady=(4, 0))
+        self.voice_light = Light(vrow)
+        self.voice_light.pack(side="left", padx=(10, 8), pady=10)
+        text = tk.Frame(vrow, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(text, text="Callouts", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        self.voice_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
+                                    wraplength=300)
+        self.voice_state.pack(anchor="w")
+        self.b_mute = flat_button(vrow, "Mute", self.toggle_mute, self.f_small, width=6)
+        self.b_mute.pack(side="right", padx=(4, 10))
+        flat_button(vrow, "Sounds", lambda: SoundsDialog(self), self.f_small).pack(side="right", padx=(4, 0))
+
         # modules
         mods = self._section("MODULES")
         deck_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
@@ -350,6 +370,16 @@ class App:
         threading.Thread(target=self.panel.close, daemon=True).start()   # finding the browser takes a moment
         self.ffb.stop()                                                  # a running script finishes by itself
         self._restart(None)
+
+    # ---------------------------------------------------------------- voice
+    def toggle_mute(self):
+        """Same switch as OSB 11 on the panel: runs on the bridge's thread, every page follows."""
+        if self.hub.running and self.hub.loop is not None and not self.hub.loop.is_closed():
+            asyncio.run_coroutine_threadsafe(bridge.set_muted(not bridge.voice["muted"]), self.hub.loop)
+
+    def reload_sounds(self):
+        """After the Sounds list changed a file: the running bridge picks it up at once."""
+        self.hub.call(bridge.load_sounds)
 
     # ---------------------------------------------------------------- force feedback
     def _game_up(self):
@@ -495,6 +525,23 @@ class App:
             self.deck_light.set(OFF)
             self.deck_state.configure(text="press START or DEMO")
 
+        v = bridge.voice
+        player = v.get("player")
+        if not running or player is None:
+            self.voice_light.set(OFF)
+            self.voice_state.configure(text="press START or DEMO - Sounds works any time")
+        elif not v["enabled"]:
+            self.voice_light.set(OFF)
+            self.voice_state.configure(text="off - the panels play their own callouts")
+        else:
+            have = player.available()
+            yours = sum(1 for x in have if player.source.get(x) == 0 and len(player.folders) > 1)
+            count = f"{len(have)} sounds" + (f", {yours} yours" if yours else "")
+            self.voice_light.set(AMBER if v["muted"] else GREEN)
+            self.voice_state.configure(text=("muted" if v["muted"] else "on") + f" · {count}")
+        self.b_mute.configure(text="Unmute" if v.get("muted") else "Mute",
+                              state="normal" if running and player is not None and v["enabled"] else "disabled")
+
         s = self.store.settings
         if self.panel.open:
             self.panel_light.set(GREEN)
@@ -542,6 +589,89 @@ class App:
         if h["game"] == "connected":
             return "Connected - data starts once you've spawned in."
         return "Live. Keep this window open (or minimised) while you play."
+
+
+class SoundsDialog:
+    """Every callout / warning sound: hear it, replace it with your own WAV, or go back to the default."""
+
+    def __init__(self, app):
+        self.app = app
+        self.data_dir = app.store.dir
+        self.folders = [sounds.user_dir(self.data_dir), os.path.join(bridge.MFD_DIR, "callouts")]
+        w = self.w = tk.Toplevel(app.root, bg=BG)
+        w.title(f"{APP_NAME} - Sounds")
+        w.transient(app.root)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+        tk.Label(w, text="CALLOUT AND WARNING SOUNDS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(w, text="Your WAV files are checked, trimmed (silence at start and end) and copied to your sounds folder.\n"
+                         "16-bit PCM WAV, 0.1-10 s. Loudness is kept as it is - use Play to compare.",
+                 font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14)
+        self.rows = tk.Frame(w, bg=BG)
+        self.rows.pack(fill="x", padx=14, pady=(8, 0))
+        self.note = tk.Label(w, text="", font=fs, fg=DIM, bg=BG, justify="left", wraplength=520)
+        self.note.pack(anchor="w", padx=14, pady=(8, 0))
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        flat_button(row, "Close", w.destroy, f).pack(side="right")
+        flat_button(row, "Open my sounds folder", lambda: winsys.open_path(self.folders[0]), fs).pack(side="left")
+        self.build_rows()
+
+    def build_rows(self):
+        for child in self.rows.winfo_children():
+            child.destroy()
+        fs = self.app.f_small
+        for i, slot in enumerate(callouts.SLOTS):
+            path, src = sounds.resolve(slot, self.folders)
+            secs = audio.wav_seconds(path) if path else None
+            where = "missing" if path is None else "yours" if src == 0 else "default"
+            colour = RED if path is None else GREEN if src == 0 else LABEL
+            tk.Label(self.rows, text=sounds.label(slot), font=self.app.f, fg=TEXT, bg=BG, anchor="w", width=12
+                     ).grid(row=i, column=0, sticky="w", pady=1)
+            tk.Label(self.rows, text=where + (f"  {secs:.2f} s" if secs else ""), font=fs, fg=colour, bg=BG,
+                     anchor="w", width=16).grid(row=i, column=1, sticky="w")
+            b = flat_button(self.rows, "Play", lambda p=path: self.play(p), fs)
+            b.grid(row=i, column=2, padx=(4, 0), pady=1)
+            if path is None:
+                b.configure(state="disabled")
+            flat_button(self.rows, "Replace...", lambda sl=slot: self.replace(sl), fs).grid(row=i, column=3, padx=(4, 0))
+            r = flat_button(self.rows, "Reset", lambda sl=slot: self.reset(sl), fs)
+            r.grid(row=i, column=4, padx=(4, 0))
+            if src != 0:
+                r.configure(state="disabled")
+
+    def play(self, path):
+        if audio.IS_WINDOWS:
+            try:
+                audio.winsound.PlaySound(path, audio.winsound.SND_FILENAME | audio.winsound.SND_ASYNC
+                                         | audio.winsound.SND_NODEFAULT)
+            except RuntimeError as e:
+                self.note.configure(text=f"couldn't play it: {e}", fg=RED)
+        else:
+            self.note.configure(text=f"(not on Windows - would play {os.path.basename(path)})", fg=DIM)
+
+    def replace(self, slot):
+        src = filedialog.askopenfilename(parent=self.w, title=f"Sound for {sounds.label(slot)}",
+                                         filetypes=[("WAV files", "*.wav"), ("All files", "*.*")])
+        if not src:
+            return
+        try:
+            before, after = sounds.replace(slot, src, self.data_dir)
+        except (ValueError, OSError) as e:
+            self.note.configure(text=f"{sounds.label(slot)}: {e}", fg=RED)
+            return
+        trimmed = f" (trimmed from {before:.2f} s to {after:.2f} s)" if before - after > 0.01 else ""
+        self.note.configure(text=f"{sounds.label(slot)}: now yours{trimmed}.", fg=GREEN)
+        self.app._log_line(f"sound {slot}: replaced with {os.path.basename(src)}{trimmed}")
+        self.app.reload_sounds()
+        self.build_rows()
+
+    def reset(self, slot):
+        if sounds.reset(slot, self.data_dir):
+            self.note.configure(text=f"{sounds.label(slot)}: back to the default.", fg=LABEL)
+            self.app._log_line(f"sound {slot}: back to the default")
+            self.app.reload_sounds()
+        self.build_rows()
 
 
 class FfbSetup:

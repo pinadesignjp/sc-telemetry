@@ -50,6 +50,7 @@ import audio
 import callouts
 import deck
 import keys
+import sounds
 import winsys
 from radar import RadarTracker
 
@@ -134,7 +135,7 @@ def stop_recording():
 SETTINGS_FILE = "hub-settings.json"      # in the app's data folder: callout mute, learned radar offsets
 voice = {"enabled": False, "player": None, "radar": None, "calls": None, "muted": False,
          "height": None, "warning": None, "landed": False, "gear_down": False, "path": None,
-         "radar_m": None, "dropout": False}
+         "radar_m": None, "dropout": False, "folders": [], "no_voice": False}
 
 
 def _load_settings():
@@ -167,23 +168,46 @@ def init_voice(no_voice=False):
     d = _load_settings() if voice["path"] else {}
     offsets = {k: float(v) for k, v in (d.get("radar_offsets") or {}).items() if isinstance(v, (int, float))}
     voice.update(muted=bool(d.get("callouts_muted", False)), radar=RadarTracker(offsets=offsets),
-                 height=None, warning=None, landed=False, gear_down=False, radar_m=None, dropout=False)
-    folder = os.path.join(MFD_DIR, "callouts")
-    voice["player"] = audio.Player(folder, callouts.SLOTS, log=log)
-    have = voice["player"].available()
-    voice["calls"] = callouts.CalloutTracker(available=have)
-    voice["player"].muted = voice["muted"]
-    if no_voice:
+                 height=None, warning=None, landed=False, gear_down=False, radar_m=None, dropout=False,
+                 calls=None)                         # a fresh callout tracker for every run
+    voice["no_voice"] = no_voice
+    load_sounds()
+    if offsets:
+        log("radar offsets: " + ", ".join(f"{k} {v} m" for k, v in sorted(offsets.items())))
+
+
+def sound_folders():
+    """Your sounds first (the app's Sounds list puts them there), then the defaults next to the bridge."""
+    folders = []
+    try:
+        folders.append(sounds.user_dir(winsys.data_dir()))
+    except OSError:
+        pass
+    return folders + [os.path.join(MFD_DIR, "callouts")]
+
+
+def load_sounds():
+    """(Re)load the voice files: at start, and when the app's Sounds list changed one (no restart needed)."""
+    voice["folders"] = sound_folders()
+    player = audio.Player(voice["folders"], callouts.SLOTS, log=log)
+    player.muted = voice["muted"]
+    have = player.available()
+    voice["player"] = player
+    if voice["calls"] is None:
+        voice["calls"] = callouts.CalloutTracker(available=have)
+    else:
+        voice["calls"].available = set(have)         # keep the tracker's state (mid-approach) on a reload
+    yours = sum(1 for s in have if player.source.get(s) == 0 and len(voice["folders"]) > 1)
+    if voice["no_voice"]:
         voice["enabled"] = False
         log("voice: off (--no-voice) - pages play their own callouts")
     elif not have:
         voice["enabled"] = False
-        log(f"voice: no sounds in {folder} - pages play their own callouts")
+        log(f"voice: no sounds in {voice['folders'][-1]} - pages play their own callouts")
     else:
         voice["enabled"] = True
-        log(f"voice: {len(have)} sounds from {folder}" + (" (MUTED)" if voice["muted"] else ""))
-    if offsets:
-        log("radar offsets: " + ", ".join(f"{k} {v} m" for k, v in sorted(offsets.items())))
+        log(f"voice: {len(have)} sounds" + (f" ({yours} yours)" if yours else "") + f" from {voice['folders'][-1]}"
+            + (" (MUTED)" if voice["muted"] else ""))
 
 
 def hub_state():
