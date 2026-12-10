@@ -10,6 +10,8 @@ Setup, once:
     py -m pip install grpcio websockets
 Run (from this folder):
     py bridge.py                 real game, 127.0.0.1:2942
+The MFD panel is also served over http on the same port: http://127.0.0.1:8765/mfd/
+(the page then finds its websocket by itself; ../mfd next to this folder).
     py bridge.py --fake          synthetic frames, no game needed (for testing pages)
 Options:
     --game 127.0.0.1:2942        where the game's telemetry server is
@@ -45,8 +47,12 @@ import keys
 
 try:
     from websockets.asyncio.server import serve          # websockets 13+
-except ImportError:                                       # older websockets
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+    SERVES_PAGES = True
+except ImportError:                                       # older websockets: websocket only, no page serving
     from websockets import serve
+    SERVES_PAGES = False
 
 VERSION = "0.6.0"
 
@@ -73,6 +79,10 @@ origins = {}                       # ws -> its Origin header, logged once we kno
 ALLOWED_ORIGINS = {None, "null"}
 allowed_origins = set(ALLOWED_ORIGINS)
 refused_logged = {}                # origin -> time last logged, so a page retrying can't flood the log
+MFD_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mfd"))
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".json": "application/json", ".wav": "audio/wav",
+                 ".mp3": "audio/mpeg", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
 
 
 def _count():
@@ -155,6 +165,37 @@ async def announce_page(ws):
     if ws in clients:
         log(f"page connected ({len(clients)} open)")
         log_origin(ws, "page")
+
+
+def _http(status, reason, body=b"", ctype="text/plain; charset=utf-8", extra=()):
+    headers = Headers([("Content-Type", ctype), ("Content-Length", str(len(body))),
+                       ("Cache-Control", "no-store"), *extra])
+    return Response(status, reason, headers, body)
+
+
+def serve_page(connection, request):
+    """Plain http requests on the websocket port: serve the MFD panel from ../mfd.
+
+    Websocket upgrades pass through untouched (return None). Only files inside the mfd folder are
+    served; anything else is 404. /mfd/ is the live panel; / and /mfd redirect there."""
+    if "websocket" in request.headers.get("Upgrade", "").lower():
+        return None
+    path = request.path.split("?", 1)[0].split("#", 1)[0]
+    if path in ("/", "/mfd"):
+        return _http(302, "Found", extra=[("Location", "/mfd/")])
+    if not path.startswith("/mfd/"):
+        return _http(404, "Not Found", b"not found\n")
+    rel = path[len("/mfd/"):] or "mfd-live.html"
+    from urllib.parse import unquote
+    full = os.path.normpath(os.path.join(MFD_DIR, unquote(rel)))
+    if not full.startswith(MFD_DIR + os.sep) or not os.path.isfile(full):
+        return _http(404, "Not Found", b"not found\n")
+    try:
+        with open(full, "rb") as f:
+            body = f.read()
+    except OSError:
+        return _http(404, "Not Found", b"not found\n")
+    return _http(200, "OK", body, CONTENT_TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"))
 
 
 def origin_allowed(origin):
@@ -576,8 +617,10 @@ async def _run(args, here):
     config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
     allowed_origins.clear()
     allowed_origins.update(ALLOWED_ORIGINS, getattr(args, "allow_origin", None) or [])
-    if allowed_origins - ALLOWED_ORIGINS:
-        log(f"also accepting connections from: {', '.join(sorted(map(str, allowed_origins - ALLOWED_ORIGINS)))}")
+    allowed_origins.update({f"http://127.0.0.1:{args.port}", f"http://localhost:{args.port}"})   # pages we serve ourselves
+    extra = allowed_origins - ALLOWED_ORIGINS - {f"http://127.0.0.1:{args.port}", f"http://localhost:{args.port}"}
+    if extra:
+        log(f"also accepting connections from: {', '.join(sorted(map(str, extra)))}")
     config["binds"] = keys.load_binds(args.actionmaps or keys.default_actionmaps(args.channel, args.sc_dir), log)
     keys.bind_report(config["binds"], log)
     if args.dry_run:
@@ -592,7 +635,8 @@ async def _run(args, here):
         start_recording(args.record)
 
     try:
-        server = serve(page_handler, "127.0.0.1", args.port)
+        server = (serve(page_handler, "127.0.0.1", args.port, process_request=serve_page) if SERVES_PAGES
+                  else serve(page_handler, "127.0.0.1", args.port))
         await server.__aenter__()
     except OSError:
         hub["error"] = f"port {args.port} is in use"
@@ -600,6 +644,8 @@ async def _run(args, here):
         return
     try:
         log(f"pages connect to ws://127.0.0.1:{args.port}")
+        if SERVES_PAGES and os.path.isfile(os.path.join(MFD_DIR, "mfd-live.html")):
+            log(f"MFD panel served at http://127.0.0.1:{args.port}/mfd/")
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, *mods))

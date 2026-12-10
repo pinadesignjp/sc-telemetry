@@ -170,7 +170,9 @@
 // ===== layout (calibrated, physical px on the 1920x720 Prechen) =====
 const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
 const POS = { L: [n("lx", 30), n("ly", 0)], R: [n("rx", 1170), n("ry", 0)] };
-const WS_URL = q.get("ws") || "ws://127.0.0.1:8765";
+// Served by the bridge (http://127.0.0.1:8765/mfd/): connect back to wherever the page came from.
+// Opened as a file: the default bridge address. ?ws=ws://host:port overrides both.
+const WS_URL = q.get("ws") || (location.protocol.startsWith("http") ? `ws://${location.host}` : "ws://127.0.0.1:8765");
 const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
 const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
 const PID = { L: /b351/i, R: /b352/i };        // F16 MFD 1 = left, F16 MFD 2 = right
