@@ -23,6 +23,7 @@ from tkinter import filedialog, font as tkfont
 
 import bridge
 import cockpit
+import ffb
 import hub as hubmod
 import keys
 import winsys
@@ -43,7 +44,10 @@ GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
 DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False,
                     # cockpit panel: display (Windows device name + size as a fallback), open with START / DEMO,
                     # read the Cougar MFD buttons
-                    "panel_display": "", "panel_size": None, "panel_autostart": False, "panel_cougars": True}
+                    "panel_display": "", "panel_size": None, "panel_autostart": False, "panel_cougars": True,
+                    # force feedback script (empty folder = the starcitizen-moza-ffb folder next to this one)
+                    "ffb_dir": "", "ffb_script": "gear_ffb.py", "ffb_args": "", "ffb_python": "py",
+                    "ffb_autostart": False}
 PORT = 8765                                   # the bridge's default port (the app doesn't change it)
 LOG_LINES = 8
 
@@ -133,6 +137,7 @@ class App:
         self.panel = cockpit.Panel(log=self._log_line)
         self.panel_note = ""                  # why the panel couldn't open, shown in its row
         self.panel_waiting = False            # waiting for the bridge to serve the page
+        self.ffb = ffb.FfbRunner(self._game_up, log=self._log_line, log_path=os.path.join(self.store.dir, "ffb.log"))
         bridge.log_sinks.append(self._on_log)
 
         fam = pick_font(root)
@@ -231,6 +236,20 @@ class App:
         self.b_panel.pack(side="right", padx=(4, 10))
         flat_button(panel_row, "Setup", lambda: PanelSetup(self), self.f_small).pack(side="right", padx=(4, 0))
 
+        ffb_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        ffb_row.pack(fill="x", pady=(6, 0))
+        self.ffb_light = Light(ffb_row)
+        self.ffb_light.pack(side="left", padx=(10, 8), pady=10)
+        text = tk.Frame(ffb_row, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(text, text="Force feedback", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        self.ffb_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
+                                  wraplength=300)
+        self.ffb_state.pack(anchor="w")
+        self.b_ffb = flat_button(ffb_row, "Start", self.toggle_ffb, self.f_small, width=6)
+        self.b_ffb.pack(side="right", padx=(4, 10))
+        flat_button(ffb_row, "Setup", lambda: FfbSetup(self), self.f_small).pack(side="right", padx=(4, 0))
+
         # last log lines
         logf = self._section("LOG")
         self.log = tk.Text(logf, height=LOG_LINES, font=self.f_mono, fg=LABEL, bg=PANEL, relief="flat",
@@ -306,6 +325,8 @@ class App:
             return
         self._restart(self._argv())
         self._panel_with_start()
+        if self.store.settings.get("ffb_autostart"):
+            self.start_ffb()
 
     def start_demo(self):
         if self.hub.running and bridge.hub["mode"] == "demo":
@@ -315,7 +336,30 @@ class App:
 
     def stop(self):
         threading.Thread(target=self.panel.close, daemon=True).start()   # finding the browser takes a moment
+        self.ffb.stop()                                                  # a running script finishes by itself
         self._restart(None)
+
+    # ---------------------------------------------------------------- force feedback
+    def _game_up(self):
+        h = bridge.hub
+        return self.hub.running and h["mode"] == "game" and h["game"] in ("connected", "live")
+
+    def ffb_config(self):
+        s = self.store.settings
+        return {"dir": s.get("ffb_dir") or os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb"),
+                "script": s.get("ffb_script") or "gear_ffb.py", "args": s.get("ffb_args") or "",
+                "python": s.get("ffb_python") or "py"}
+
+    def start_ffb(self):
+        err = self.ffb.start(self.ffb_config())
+        if err:
+            self._log_line(f"ffb: {err}")
+
+    def toggle_ffb(self):
+        if self.ffb.active:
+            self.ffb.stop()
+        else:
+            self.start_ffb()
 
     # ---------------------------------------------------------------- cockpit panel
     def _panel_with_start(self):
@@ -385,6 +429,7 @@ class App:
 
     def quit(self):
         self.root.withdraw()                       # looks closed at once; the bridge needs a moment
+        self.ffb.stop()                            # a running FFB script is left to finish its session
         self.panel.close()
         self.hub.stop()
         self.root.destroy()
@@ -452,6 +497,18 @@ class App:
                 else "closed" + (" - opens with START / DEMO" if s.get("panel_autostart") else "")))
         self.b_panel.configure(text="Close" if self.panel.open else "Open",
                                state="disabled" if self.panel_waiting else "normal")
+
+        f = self.ffb
+        colour = {"running": GREEN, "waiting": AMBER, "retry": AMBER, "error": RED}.get(f.state, OFF)
+        if f.script_running and not f.active:
+            colour = AMBER                                   # stopped, but the script still finishes its session
+        self.ffb_light.set(colour)
+        if f.state == "waiting" and not self.hub.running:
+            state = "waiting for START (the game connection)"
+        else:
+            state = f.note or ("off" + (" - starts with START" if s.get("ffb_autostart") else ""))
+        self.ffb_state.configure(text=state)
+        self.b_ffb.configure(text="Stop" if f.active else "Start")
         self.root.after(250, self._tick)
 
     def _hint(self, running, h):
@@ -473,6 +530,74 @@ class App:
         if h["game"] == "connected":
             return "Connected - data starts once you've spawned in."
         return "Live. Keep this window open (or minimised) while you play."
+
+
+class FfbSetup:
+    """Where the force feedback script is and how it starts."""
+
+    def __init__(self, app):
+        self.app = app
+        s = app.store.settings
+        cfg = app.ffb_config()
+        w = self.w = tk.Toplevel(app.root, bg=BG)
+        w.title(f"{APP_NAME} - Force feedback")
+        w.transient(app.root)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+
+        def entry(label, value, browse=None):
+            tk.Label(w, text=label, font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+            row = tk.Frame(w, bg=BG)
+            row.pack(fill="x", padx=14)
+            var = tk.StringVar(value=value)
+            tk.Entry(row, textvariable=var, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
+                     highlightthickness=1, highlightbackground=LINE, width=52).pack(side="left", ipady=4)
+            if browse:
+                flat_button(row, "Browse", lambda: browse(var), fs).pack(side="left", padx=(6, 0))
+            return var
+
+        self.dir = entry("FFB FOLDER (e.g. your starcitizen-moza-ffb copy)", cfg["dir"], self.browse)
+        self.script = entry("SCRIPT", cfg["script"])
+        self.args = entry("EXTRA ARGUMENTS (optional)", cfg["args"])
+        self.python = entry("PYTHON COMMAND", cfg["python"])
+        tk.Label(w, text="The script runs with the game: started when the game is connected, again for every session,\n"
+                         "never stopped mid-session (it releases the stick itself when the game closes). Not in DEMO.\n"
+                         "MOZA Cockpit must be running for the base to produce force.",
+                 font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14, pady=(10, 0))
+        self.autostart = tk.BooleanVar(value=bool(s.get("ffb_autostart")))
+        tk.Checkbutton(w, text="Start force feedback with START", variable=self.autostart, font=f, fg=TEXT, bg=BG,
+                       selectcolor=PANEL, highlightthickness=0, activebackground=BG, activeforeground=TEXT
+                       ).pack(anchor="w", padx=10, pady=(8, 0))
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG)
+        self.note.pack(side="left")
+        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+
+    def browse(self, var):
+        d = filedialog.askdirectory(parent=self.w, initialdir=var.get() or "C:\\")
+        if d:
+            var.set(os.path.normpath(d))
+
+    def save(self):
+        d, script = self.dir.get().strip(), self.script.get().strip() or "gear_ffb.py"
+        if not os.path.isfile(os.path.join(d, script)):
+            self.note.configure(text=f"{script} not found in that folder", fg=RED)
+            return
+        s = self.app.store.settings
+        default_dir = os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb")
+        s.update(ffb_dir="" if os.path.normcase(d) == os.path.normcase(default_dir) else d, ffb_script=script,
+                 ffb_args=self.args.get().strip(), ffb_python=self.python.get().strip() or "py",
+                 ffb_autostart=bool(self.autostart.get()))
+        try:
+            self.app.store.save()
+        except OSError as e:
+            self.note.configure(text=f"couldn't save: {e}", fg=RED)
+            return
+        if self.app.ffb.state == "error":
+            self.app.ffb.state, self.app.ffb.note = "off", ""
+        self.w.destroy()
 
 
 class PanelSetup:
