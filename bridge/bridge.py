@@ -214,10 +214,12 @@ async def set_muted(muted):
     voice["muted"] = voice["player"].muted = bool(muted)
     _save_settings()
     log("callouts " + ("muted" if muted else "on"))
-    if not muted and voice["enabled"]:                   # sound check: the lowest callout there is
-        hs = [h for h in callouts.CALLOUTS if str(h) in voice["player"].available()]
-        if hs:
-            voice["player"].play(str(min(hs)), test=True)
+    if not muted and voice["enabled"]:                   # spoken confirmation, or the lowest callout as a sound check
+        have = voice["player"].available()
+        hs = [h for h in callouts.CALLOUTS if str(h) in have]
+        check = callouts.CALLOUTS_ON if callouts.CALLOUTS_ON in have else (str(min(hs)) if hs else None)
+        if check:
+            voice["player"].play(check, test=True)
     data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
     for ws in list(clients):                              # pages see the change at once, even with no frames
         try:

@@ -176,6 +176,10 @@ const WS_URL = q.get("ws") || (location.protocol.startsWith("http") ? `ws://${lo
 const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
 const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
 const PID = { L: /b351/i, R: /b352/i };        // F16 MFD 1 = left, F16 MFD 2 = right
+// Read the Cougar MFD buttons? Only the cockpit page should, or every open page (a test tab, a tablet) reacts to
+// the same press. ?cougars=1 / ?cougars=0 decides; without it, a page opened as a file does (older launchers) and a
+// page served by the bridge doesn't.
+const COUGARS = q.has("cougars") ? q.get("cougars") !== "0" : location.protocol === "file:";
 
 // ===== FLT mode thresholds (tweak here) =====
 const LAND_IN_M = 500;        // radar alt below this (or gear not up, or landed) -> LAND
@@ -341,7 +345,10 @@ const OSB = {
           fn: () => {                     // unmuting plays one callout as a sound check (the bridge does that itself)
             if (hubVoice()) { ws && ws.readyState === 1 && ws.send(JSON.stringify({ op: "toggle", var: "hub.callout.muted" })); return; }
             co.muted = !co.muted; store.set("callouts.muted", co.muted);
-            if (!co.muted) { const hs = CALLOUTS.filter(t => coAudio[t]); hs.length && playCallout(Math.min(...hs), true); }
+            if (!co.muted) {              // "callouts on" if there's a file for it, else the lowest callout
+              const hs = CALLOUTS.filter(t => coAudio[t]);
+              coAudio["callouts-on"] ? playCallout("callouts-on", true) : hs.length && playCallout(Math.min(...hs), true);
+            }
           } },
     6: flag("CPLD", () => !!(avail("ifcs_coupled") || {}).e, "v_ifcs_vector_decoupling_toggle"),
     7: flag("G-COMP", () => !!(avail("ifcs_gravity_compensation") || {}).e, "v_ifcs_gravity_compensation_toggle"),
@@ -593,7 +600,7 @@ const co = { muted: store.get("callouts.muted", false), off: store.get("callouts
              last: null, lastT: 0, playing: null, blocked: false, said: null, saidT: 0,
              sinkNow: false, gearNow: false, cgSince: 0, cgLast: 0, srLast: 0 };
 const coAudio = {};
-for (const h of [...CALLOUTS, "sink-rate", "check-gear"]) {
+for (const h of [...CALLOUTS, "sink-rate", "check-gear", "callouts-on"]) {
   const a = new Audio(CALLOUT_DIR + h + ".wav");
   a.preload = "auto";
   a.addEventListener("canplaythrough", () => (coAudio[h] = a), { once: true });   // only heights with a file count
@@ -991,6 +998,7 @@ for (const side of ["L", "R"]) document.getElementById(side).addEventListener("p
 const prev = {}, held = { L: new Set(), R: new Set() };
 function pollPads() {
   held.L.clear(); held.R.clear();
+  if (!COUGARS) return;
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!p) continue;
     const side = PID.L.test(p.id) ? "L" : PID.R.test(p.id) ? "R" : null;

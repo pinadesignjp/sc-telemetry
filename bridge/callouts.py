@@ -36,7 +36,8 @@ CHKGEAR_HOLD_S = 1.0          # ...for this long
 CHKGEAR_REPEAT_S = 4.0
 
 WARNINGS = ("sink-rate", "check-gear")
-SLOTS = [str(h) for h in CALLOUTS] + list(WARNINGS)
+CALLOUTS_ON = "callouts-on"   # spoken when the callouts are switched back on (fallback: the lowest callout)
+SLOTS = [str(h) for h in CALLOUTS] + list(WARNINGS) + [CALLOUTS_ON]
 
 
 def callout_rearm(h):
