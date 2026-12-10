@@ -25,6 +25,8 @@ Options:
     --speed N                    replay speed (default 1 = real time); --start SECONDS to skip ahead
     --loop N                     replay only N seconds from --start, over and over (photo mode)
     --freeze                     hold the single frame at --start (still photo mode)
+    --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
+                                 By default only native programs and file:// pages may connect.
 Stop with Ctrl+C.
 
 The SC Telemetry app (app.py) runs this same bridge inside its window: it calls
@@ -63,6 +65,14 @@ hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "de
        "recording": None, "error": None}
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
 origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
+# Who may connect, by Origin header. Browsers always send one, and any web page can open a websocket
+# to 127.0.0.1, so everything else is refused. None = no header (native programs: the Stream Deck
+# plugin, FFB scripts). "null" = file:// pages (the MFD panel today, the Stream Deck settings panel).
+# A web page can also send "null" from a sandboxed iframe; that goes away once the app serves the
+# panel over http and "null" can be dropped. --allow-origin adds more (or "*" for anything).
+ALLOWED_ORIGINS = {None, "null"}
+allowed_origins = set(ALLOWED_ORIGINS)
+refused_logged = {}                # origin -> time last logged, so a page retrying can't flood the log
 
 
 def _count():
@@ -147,9 +157,24 @@ async def announce_page(ws):
         log_origin(ws, "page")
 
 
+def origin_allowed(origin):
+    return "*" in allowed_origins or origin in allowed_origins
+
+
 async def page_handler(ws, *_):
+    origin = origin_of(ws)
+    if not origin_allowed(origin):
+        now = time.monotonic()
+        if now - refused_logged.get(origin, -999) > 60:
+            refused_logged[origin] = now
+            log(f"refused origin: {origin!r} (not a known client; --allow-origin to permit it)")
+        try:
+            await ws.close(code=1008, reason="origin not allowed")
+        except Exception:
+            pass
+        return
     clients.add(ws)
-    origins[ws] = origin_of(ws)
+    origins[ws] = origin
     asyncio.ensure_future(announce_page(ws))
     try:
         await ws.send(json.dumps(latest))
@@ -513,6 +538,7 @@ def parse_args(argv=None):
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--loop", type=float, default=0.0)
     ap.add_argument("--freeze", action="store_true")
+    ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
     return ap.parse_args(argv)
 
 
@@ -521,7 +547,7 @@ def _reset():
     global press_lock, latest
     press_lock = asyncio.Lock()
     latest = {"status": "starting"}
-    clients.clear(); panels.clear(); last_press.clear()
+    clients.clear(); panels.clear(); last_press.clear(); origins.clear(); refused_logged.clear()
     stats.update(frames=0, since=time.time(), total=0)
     probe["done"] = False
     hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
@@ -548,6 +574,10 @@ async def _run(args, here):
     deck.catalog_actions = lambda: action_catalog(config["binds"])
     deck.catalog_keynames = lambda: keys.KEY_NAMES
     config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
+    allowed_origins.clear()
+    allowed_origins.update(ALLOWED_ORIGINS, getattr(args, "allow_origin", None) or [])
+    if allowed_origins - ALLOWED_ORIGINS:
+        log(f"also accepting connections from: {', '.join(sorted(map(str, allowed_origins - ALLOWED_ORIGINS)))}")
     config["binds"] = keys.load_binds(args.actionmaps or keys.default_actionmaps(args.channel, args.sc_dir), log)
     keys.bind_report(config["binds"], log)
     if args.dry_run:
