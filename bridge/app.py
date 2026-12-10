@@ -1,4 +1,4 @@
-"""SC Telemetry - the desktop app.
+"""SC Telemetry Hub - the desktop app.
 
 One window instead of the .bat files: START / STOP / RECORD / DEMO, status lights, the modules (Stream
 Deck, cockpit panel), the last few log lines and Settings. The bridge runs inside the app (see hub.py); the
@@ -28,7 +28,11 @@ import hub as hubmod
 import keys
 import winsys
 
-APP_NAME = "SC Telemetry"
+APP_NAME = "SC Telemetry Hub"
+# Kept under the old name on purpose: the data folder (winsys.data_dir: settings, mute, radar offsets, recordings,
+# logs) and the "Start with Windows" entry (winsys.RUN_NAME). Renaming those would lose settings / leave a
+# stale autostart entry behind.
+ICON_FILE = "icon.png"                        # optional window icon next to this file (square PNG, e.g. 256x256)
 PLUGIN_ID = "com.pinadesign.sctelemetry"
 LINKS = (("pinadesign.jp", "https://pinadesign.jp"),
          ("github.com/pinadesignjp/sc-telemetry", "https://github.com/pinadesignjp/sc-telemetry"))
@@ -149,6 +153,14 @@ class App:
 
         root.title(APP_NAME)
         root.configure(bg=BG)
+        self.icon = None
+        icon = os.path.join(HERE, ICON_FILE)
+        if os.path.isfile(icon):
+            try:
+                self.icon = tk.PhotoImage(file=icon)
+                root.iconphoto(True, self.icon)        # title bar, taskbar and every window of the app
+            except tk.TclError as e:
+                self._on_log(f"{time.strftime('%H:%M:%S')} icon {icon} not usable: {e}")
         root.minsize(560, 0)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self._build()
@@ -170,7 +182,7 @@ class App:
     def _build(self):
         head = tk.Frame(self.root, bg=BG)
         head.pack(fill="x", padx=14, pady=(12, 0))
-        tk.Label(head, text="SC TELEMETRY", font=self.f_title, fg=TEXT, bg=BG).pack(side="left")
+        tk.Label(head, text="SC TELEMETRY HUB", font=self.f_title, fg=TEXT, bg=BG).pack(side="left")
         tk.Label(head, text="by pinadesign", font=self.f_small, fg=DIM, bg=BG).pack(side="left", padx=(8, 0), pady=(7, 0))
         tk.Label(head, text=f"v{bridge.VERSION}", font=self.f_small, fg=DIM, bg=BG).pack(side="right", pady=(6, 0))
 
@@ -785,9 +797,10 @@ class Info:
         w.resizable(False, False)
         pad = {"padx": 18, "anchor": "w"}
 
-        tk.Label(w, text="SC TELEMETRY", font=app.f_title, fg=TEXT, bg=BG).pack(pady=(16, 0), **pad)
+        tk.Label(w, text="SC TELEMETRY HUB", font=app.f_title, fg=TEXT, bg=BG).pack(pady=(16, 0), **pad)
         tk.Label(w, text=f"version {bridge.VERSION}  ·  by pinadesign", font=app.f, fg=LABEL, bg=BG).pack(**pad)
-        tk.Label(w, text="Live Star Citizen telemetry on your Stream Deck.", font=app.f, fg=TEXT, bg=BG
+        tk.Label(w, text="Live Star Citizen telemetry for your cockpit: voice callouts, MFD panel,\n"
+                         "Stream Deck and force feedback.", font=app.f, fg=TEXT, bg=BG, justify="left"
                  ).pack(pady=(12, 0), **pad)
 
         links = tk.Frame(w, bg=BG)
