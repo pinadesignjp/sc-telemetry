@@ -67,7 +67,7 @@ class ActionRows {
 		el.innerHTML = "";
 		for (const id of ["tap", "hold"]) this.rows[id] = this.makeRow(id);
 		this.help = this.note("Keys as in SC's keybind files: a–z, 0–9, f1–f12, space, enter, tab, lalt / ralt, " +
-			"lctrl / rctrl, lshift / rshift, np_0–np_9 … joined with +, e.g. lalt+n, rctrl+f5. " +
+			"lctrl / rctrl, lshift / rshift, np_0–np_9 … joined with +, e.g. lalt+n, rctrl+f5 (spaces don't matter). " +
 			"Long = the key is held down in game (for actions SC only triggers on a long press).");
 		this.help.style.display = "none";
 		this.holdNote = this.note("");
@@ -185,7 +185,7 @@ class ActionRows {
 		if (!c.keynames || !c.keynames.length) return !!text.trim();   // older bridge: let it decide
 		const names = new Set(c.keynames);
 		const mods = new Set(["lalt", "ralt", "lctrl", "rctrl", "lshift", "rshift"]);
-		const parts = text.trim().toLowerCase().split("+").filter(Boolean);
+		const parts = text.replace(/\s+/g, "").toLowerCase().split("+").filter(Boolean);   // spaces are ignored
 		if (!parts.length || !parts.every((p) => names.has(p))) return false;
 		return parts.filter((p) => !mods.has(p)).length <= 1;
 	}
@@ -207,7 +207,7 @@ class ActionRows {
 		if (!r.picker) return (this.last || {})[id] || "";   // no catalog yet: keep what was saved
 		const v = r.picker.o.value;
 		if (v === CUSTOM) {
-			const k = r.keysIn.value.trim().toLowerCase();
+			const k = r.keysIn.value.replace(/\s+/g, "").toLowerCase();
 			if (!k || !this.validKeys(k)) return "";        // not saved until it's a real key combo
 			return "key:" + k + (r.len.value ? "@" + r.len.value : "");
 		}

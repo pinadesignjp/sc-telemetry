@@ -257,7 +257,7 @@ ACTION_NAMES = {
     "v_flightready": "Flight ready", "v_lights": "Lights", "v_ifcs_proximity_assist_toggle": "Proximity assist",
     "v_vtol_toggle": "VTOL", "v_toggle_landing_system": "Landing gear", "v_ifcs_toggle_esp": "ESP",
     "v_ifcs_gsafe_on": "G-safe on", "v_ifcs_gsafe_off": "G-safe off", "v_ifcs_throttle_swap_mode": "Throttle mode swap",
-    "v_ifcs_stability_toggle": "Stability assist",
+    "v_ifcs_stability_toggle": "Stability assist", "v_ifcs_wind_compensation_toggle": "Wind compensation",
 }
 
 
@@ -381,6 +381,7 @@ async def fake_loop():
                     "settings": {"ifcs_coupled": {"enabled": True, "active": True}, "ifcs_esp": {"enabled": True},
                                  "ifcs_gravity_compensation": {"enabled": True, "active": True},
                                  "ifcs_proximity_assist": {"enabled": True}, "ifcs_stability": {"enabled": True, "active": True},
+                                 "ifcs_wind_compensation": {"enabled": True, "active": True},
                                  "ifcs_core": {"enabled": True, "active": True}},
                     "instruments": {"speed": 4 + ralt / 8, "radar_altitude": ralt if ralt > 0 else 2.37,
                                     "altitude": 3.4028235e38,

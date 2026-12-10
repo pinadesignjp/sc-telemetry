@@ -42,6 +42,7 @@ DEFAULTS = {
     "v_ifcs_gsafe_off": ("-", "tap"),
     "v_ifcs_throttle_swap_mode": ("lalt+c", "tap"),
     "v_ifcs_stability_toggle": ("-", "tap"),
+    "v_ifcs_wind_compensation_toggle": ("-", "tap"),
 }
 TAP_MS, HOLD_MS = 50, 700
 
@@ -68,7 +69,7 @@ MODIFIERS = {"lalt", "ralt", "lctrl", "rctrl", "lshift", "rshift"}
 
 def parse_combo(combo):
     """'f6+lalt' -> (['lalt'], 'f6'). Returns None if unbound or a key we don't know."""
-    combo = (combo or "").strip().lower()
+    combo = "".join((combo or "").split()).lower()      # spaces anywhere are ignored: "lalt + n" = "lalt+n"
     if not combo or combo == "-":
         return None
     parts = combo.split("+")
