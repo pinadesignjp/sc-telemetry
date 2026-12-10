@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cougar MFD calibration</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+    font: 13px/1.3 Consolas, "Cascadia Mono", monospace; color: #7f7; cursor: crosshair; }
+  #grid { position: fixed; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(#0f02 1px, transparent 1px),
+      linear-gradient(90deg, #0f02 1px, transparent 1px);
+  }
+  .mfd { position: fixed; box-sizing: border-box; border: 1px solid #0f0; }
+  .mfd.sel { border-color: #ff0; }
+  .mfd::before, .mfd::after { content: ""; position: absolute; background: #0f06; }
+  .mfd::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+  .mfd::after { top: 50%; left: 0; right: 0; height: 1px; }
+  .name { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -140%);
+    font-size: 18px; color: #ff0; white-space: nowrap; text-align: center; }
+  .osb { position: absolute; padding: 2px 4px; border: 1px solid #0f08; color: #9f9;
+    background: #010; white-space: nowrap; transform: translate(-50%, -50%); }
+  #info { position: fixed; left: 8px; top: 8px; padding: 6px 8px; background: #000c;
+    border: 1px solid #0f04; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<div id="info"></div>
+<script>
+// All positions are PHYSICAL pixels on the Prechen, measured from its top-left corner.
+// Defaults come from the DCS A10C_BarMFCD_Triples.lua (x minus 7680), with y assuming a
+// 1920x1080 panel bottom-aligned to the 1440 mains (713 - 360 = 353). Override in the URL:
+//   mfd-calibration.html?lx=30&ly=353&rx=1170&ry=353&s=720
+const q = new URLSearchParams(location.search);
+const num = (k, d) => (q.has(k) ? +q.get(k) : d);
+const boxes = [
+  { name: "LEFT MFD",  x: num("lx", 30),   y: num("ly", 353), s: num("s", 720) },
+  { name: "RIGHT MFD", x: num("rx", 1170), y: num("ry", 353), s: num("s", 720) },
+];
+let sel = 0;
+
+// Cougar MFD: 5 OSBs per side, numbered clockwise from top-left like the real thing
+// (1-5 top, 6-10 right, 11-15 bottom, 16-20 left). Positions are evenly spaced guesses -
+// nudge OSB_INSET / OSB_SPREAD until the labels sit next to the physical buttons.
+const OSB_INSET = 0.07;   // how far in from the edge, as a fraction of the box
+const OSB_SPREAD = 0.62;  // span covered by the 5 buttons along one side
+
+function osbPos(n) {
+  const i = (n - 1) % 5, side = Math.floor((n - 1) / 5);
+  const t = 0.5 - OSB_SPREAD / 2 + (OSB_SPREAD / 4) * i;
+  return [[t, OSB_INSET], [1 - OSB_INSET, t], [1 - t, 1 - OSB_INSET], [OSB_INSET, 1 - t]][side];
+}
+
+function render() {
+  const dpr = window.devicePixelRatio || 1;   // Windows scaling: CSS px = physical px / dpr
+  document.getElementById("grid").style.backgroundSize = `${100 / dpr}px ${100 / dpr}px`;
+  document.querySelectorAll(".mfd").forEach(e => e.remove());
+  boxes.forEach((b, k) => {
+    const el = document.createElement("div");
+    el.className = "mfd" + (k === sel ? " sel" : "");
+    Object.assign(el.style, { left: b.x / dpr + "px", top: b.y / dpr + "px",
+      width: b.s / dpr + "px", height: b.s / dpr + "px" });
+    el.innerHTML = `<div class="name">${b.name}<br>x ${b.x}  y ${b.y}  ${b.s}px</div>`;
+    for (let n = 1; n <= 20; n++) {
+      const [fx, fy] = osbPos(n);
+      const o = document.createElement("div");
+      o.className = "osb";
+      o.textContent = "OSB " + n;
+      o.style.left = fx * 100 + "%";
+      o.style.top = fy * 100 + "%";
+      el.appendChild(o);
+    }
+    document.body.appendChild(el);
+  });
+  document.getElementById("info").textContent =
+    `screen ${Math.round(screen.width * dpr)}x${Math.round(screen.height * dpr)} physical  ` +
+    `scaling ${Math.round(dpr * 100)}%  window ${Math.round(innerWidth * dpr)}x${Math.round(innerHeight * dpr)}\n` +
+    `F11 fullscreen · Tab switch box · arrows move 1px (Shift = 10px) · +/- size · grid = 100px\n` +
+    `URL for these values: ?lx=${boxes[0].x}&ly=${boxes[0].y}&rx=${boxes[1].x}&ry=${boxes[1].y}&s=${boxes[0].s}`;
+}
+
+addEventListener("keydown", e => {
+  const b = boxes[sel], step = e.shiftKey ? 10 : 1;
+  if (e.key === "Tab") { sel = 1 - sel; e.preventDefault(); }
+  else if (e.key === "ArrowLeft") b.x -= step;
+  else if (e.key === "ArrowRight") b.x += step;
+  else if (e.key === "ArrowUp") b.y -= step;
+  else if (e.key === "ArrowDown") b.y += step;
+  else if (e.key === "+" || e.key === "=") boxes.forEach(x => x.s += step);
+  else if (e.key === "-") boxes.forEach(x => x.s -= step);
+  else return;
+  e.preventDefault();
+  render();
+});
+addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SC Cougar MFDs — mockup v1</title>
+<style>
+  :root {
+    --fg: #63d6ff; --dim: #4b9ab8; --faint: #2c6378; --bg: #000;
+    --ok: #5dffa8; --minor: #ffbf3a; --major: #ff4a3a;
+  }
+  html, body { margin: 0; width: 100%; height: 100%; background: var(--bg); overflow: hidden;
+    font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; color: var(--fg);
+    user-select: none; cursor: default; }
+  .mfd { position: fixed; width: 720px; height: 720px; transform-origin: 0 0; }
+
+  /* OSB labels */
+  .osb { position: absolute; font-size: 19px; letter-spacing: .04em; white-space: nowrap;
+    padding: 3px 7px; border: 1.5px solid transparent; border-radius: 3px; cursor: pointer;
+    line-height: 1.15; text-align: center; transform: translateY(-50%); }
+  .osb.top, .osb.bot { transform: translate(-50%, -50%); }
+  .osb.l { left: 12px; text-align: left; }
+  .osb.r { right: 12px; text-align: right; }
+  .osb small { display: block; font-size: 13px; color: var(--dim); }
+  .osb.on { border-color: var(--fg); background: #10465a; }
+  .osb.on small { color: var(--fg); }
+  .osb.sel { color: #000; background: var(--fg); }
+  .osb.na { color: var(--faint); cursor: default; }
+  .osb.armed { color: #000; background: var(--minor); animation: blink .5s steps(1) infinite; }
+  .osb.hit { box-shadow: 0 0 0 3px #fff; }
+
+  /* content area sits inside the OSB ring */
+  .content { position: absolute; left: 118px; right: 118px; top: 92px; bottom: 96px; }
+  .ann { display: flex; gap: 6px; }
+  .ann span { flex: 1; text-align: center; font-size: 15px; padding: 3px 0; border-radius: 2px;
+    border: 1px solid var(--faint); color: var(--faint); }
+  .ann .nominal { color: var(--ok); border-color: #1f5a3c; }
+  .ann .minor { color: #000; background: var(--minor); border-color: var(--minor); }
+  .ann .major { color: #fff; background: var(--major); border-color: var(--major); }
+  .ann .flash { animation: blink .5s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: .15; } }
+
+  .title { margin: 12px 0 8px; font-size: 14px; color: var(--dim); letter-spacing: .15em; }
+  .big { font-size: 40px; line-height: 1; }
+  .unit { font-size: 15px; color: var(--dim); margin-left: 4px; }
+
+  /* power page */
+  .pp { display: flex; align-items: center; gap: 12px; }
+  .pp .bar { flex: 1; height: 18px; border: 1px solid var(--dim); position: relative; }
+  .pp .bar i { position: absolute; inset: 2px auto 2px 2px; background: var(--fg); }
+  .cols { display: flex; justify-content: space-around; margin-top: 10px; }
+  .col { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100px; }
+  .col .pips { display: flex; flex-direction: column-reverse; gap: 4px; }
+  .col .pips i { width: 62px; height: 22px; border: 1.5px solid var(--dim); box-sizing: border-box; }
+  .col .pips i.f { background: var(--fg); border-color: var(--fg); }
+  .col.off .pips i.f { background: var(--dim); border-color: var(--dim); }
+  .col b { font-size: 20px; font-weight: normal; }
+  .col small { font-size: 13px; color: var(--dim); }
+  .col.off small { color: var(--minor); }
+  .comps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; margin-top: 14px; font-size: 16px; }
+  .comps div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--faint); padding: 2px 0; }
+  .comps .on { color: var(--ok); } .comps .off { color: var(--dim); } .comps .caution { color: var(--minor); }
+
+  /* landing page */
+  .land { position: absolute; inset: 40px 0 0 0; display: grid; grid-template-columns: 88px 1fr 88px; gap: 10px; }
+  .tape { position: relative; border: 1px solid var(--dim); }
+  .tape .fill { position: absolute; left: 2px; right: 2px; bottom: 2px; background: #1b5a72; }
+  .tape .mark { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--minor); }
+  .tape .lbl { position: absolute; top: -22px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--dim); }
+  .tape .val { position: absolute; left: 0; right: 0; text-align: center; font-size: 22px;
+    transform: translateY(50%); text-shadow: 0 0 4px #000, 0 0 4px #000; }
+  .vsi .zero { position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--dim); }
+  .vsi .fill { bottom: auto; }
+  .vsi.sink .fill { background: var(--major); }
+  .mid { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+  .readouts { display: flex; justify-content: space-around; font-size: 15px; color: var(--dim); }
+  .readouts b { display: block; font-size: 26px; font-weight: normal; color: var(--fg); }
+  .status { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+  .status div { border: 1px solid var(--faint); padding: 6px 4px; font-size: 14px; color: var(--dim); }
+  .status b { display: block; font-size: 20px; font-weight: normal; color: var(--fg); }
+  .status .down b { color: var(--ok); } .status .transit b { color: var(--minor); animation: blink .5s steps(1) infinite; }
+  .doors { font-size: 14px; text-align: left; }
+  .doors div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--faint); padding: 2px 0; }
+  .doors .open { color: var(--minor); }
+  .warn { min-height: 30px; font-size: 22px; color: var(--major); animation: blink .5s steps(1) infinite; }
+
+  .stub { position: absolute; inset: 40px 0 0 0; display: grid; place-items: center; color: var(--dim);
+    font-size: 18px; text-align: center; border: 1px dashed var(--faint); }
+  #help { position: fixed; left: 760px; top: 10px; width: 400px; color: var(--dim); font-size: 13px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="L" class="mfd"></div>
+<div id="R" class="mfd"></div>
+<div id="help">Mockup v1 · fake data (looping approach)<br>
+Click a label to "press" that OSB. Only the two MFD windows are visible on the rig;
+this note sits in the hidden centre strip.<br>?lx=30&amp;ly=0&amp;rx=1170&amp;ry=0 to move the windows.</div>
+<script>
+// ---------- layout (from the calibration, physical px on the 1920x720 Prechen) ----------
+const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
+const POS = { L: [n("lx", 30), n("ly", 0)], R: [n("rx", 1170), n("ry", 0)] };
+const SPREAD = 0.62, INSET = 0.07, S = 720;
+const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);   // 137 248 360 472 583
+const EDGE = Math.round(INSET * S);                                          // 50
+
+// ---------- fake state, shaped roughly like what the telemetry gives ----------
+const st = {
+  power: {
+    on: true, ppUsed: 14, ppMax: 20,
+    groups: { wpn: { level: 3, max: 4, on: true }, eng: { level: 4, max: 6, on: true }, shd: { level: 2, max: 4, on: true } },
+    comps: [["COOLER A", "on"], ["COOLER B", "on"], ["QUANTUM DRV", "off"], ["RADAR", "on"], ["LIFE SUPPORT", "on"], ["TRACTOR", "caution"]],
+  },
+  flight: { ralt: 300, vsi: -6, speed: 22, heading: 274, gear: "up", vtol: "retracted",
+            prox: true, lights: false, gcomp: true, coupled: true, limiter: false },
+  doors: [["RAMP", "closed", "locked"], ["SIDE DOOR", "open", "unlocked"]],
+  ann: { L: { PWR: "nominal", WPN: "nominal", THR: "nominal", SHLD: "nominal", COOL: "minor" },
+         R: { QTM: "off", RADR: "nominal", PROX: "nominal", HIT: "off", MISL: "off" } },
+  page: { L: "PWR", R: "LAND" },
+  armed: null,
+};
+
+// ---------- actions: what an OSB press would send (game action names) ----------
+function act(action, fx) {
+  console.log("[press]", action);                   // later: TriggerGameAction or SendInput
+  fx && fx();
+  draw();
+}
+const P = st.power, F = st.flight, ppFree = () => P.ppMax - P.ppUsed;
+const bump = (g, d) => () => {
+  const x = P.groups[g];
+  if (d > 0 && (x.level >= x.max || ppFree() <= 0)) return;
+  if (d < 0 && x.level <= 0) return;
+  x.level += d; P.ppUsed += d;
+};
+const maxOut = g => () => { while (P.groups[g].level < P.groups[g].max && ppFree() > 0) bump(g, 1)(); };
+const tog = (o, k) => () => { o[k] = !o[k]; };
+const gearToggle = () => {
+  if (F.gear === "transit") return;
+  const target = F.gear === "up" ? "down" : "up";
+  F.gear = "transit"; setTimeout(() => { F.gear = target; draw(); }, 3000);
+};
+
+// ---------- OSB maps per page: [label, sublabel, action, onClick, litFn] ----------
+const tabs = (side, names) => names.map(nm => nm && {
+  label: nm, sel: () => st.page[side] === nm, click: () => { st.page[side] = nm; draw(); },
+});
+const PAGES = {
+  L: {
+    tabs: ["PWR", "WPN", "THRT", null, null],
+    PWR: {
+      // right side 6-10 (top→bottom), bottom 11-15 (right→left), left 16-20 (bottom→top)
+      6:  { label: "ENG +", action: "v_engineering_assignment_engine_increase", fx: bump("eng", 1) },
+      7:  { label: "ENG −", action: "v_engineering_assignment_engine_decrease", fx: bump("eng", -1) },
+      8:  { label: "ENG MAX", action: "v_engineering_assignment_engine_max", fx: maxOut("eng") },
+      9:  { label: "ENG", sub: () => (P.groups.eng.on ? "ON" : "OFF"), lit: () => P.groups.eng.on,
+            action: "v_power_toggle_thrusters", fx: tog(P.groups.eng, "on") },
+      10: { label: "RESET", action: "v_engineering_assignment_reset",
+            fx: () => { for (const g of Object.values(P.groups)) { P.ppUsed -= g.level - 2; g.level = 2; } } },
+      11: null,
+      12: { label: "SHD", sub: () => (P.groups.shd.on ? "ON" : "OFF"), lit: () => P.groups.shd.on,
+            action: "v_power_toggle_shields", fx: tog(P.groups.shd, "on") },
+      13: { label: "SHD MAX", action: "v_engineering_assignment_shields_max", fx: maxOut("shd") },
+      14: { label: "SHD +", action: "v_engineering_assignment_shields_increase", fx: bump("shd", 1) },
+      15: { label: "SHD −", action: "v_engineering_assignment_shields_decrease", fx: bump("shd", -1) },
+      16: { label: "MASTER", sub: () => (st.armed === "master" ? "PRESS AGAIN" : P.on ? "ON" : "OFF"),
+            lit: () => P.on, guarded: "master", action: "v_power_toggle", fx: tog(P, "on") },
+      17: { label: "WPN", sub: () => (P.groups.wpn.on ? "ON" : "OFF"), lit: () => P.groups.wpn.on,
+            action: "v_power_toggle_weapons", fx: tog(P.groups.wpn, "on") },
+      18: { label: "WPN MAX", action: "v_engineering_assignment_weapons_max", fx: maxOut("wpn") },
+      19: { label: "WPN −", action: "v_engineering_assignment_weapons_decrease", fx: bump("wpn", -1) },
+      20: { label: "WPN +", action: "v_engineering_assignment_weapons_increase", fx: bump("wpn", 1) },
+    },
+  },
+  R: {
+    tabs: ["LAND", "NAV", "IFCS", null, null],
+    LAND: {
+      6:  { label: "CPLD", sub: () => (F.coupled ? "ON" : "DECPL"), lit: () => F.coupled,
+            action: "v_ifcs_vector_decoupling_toggle", fx: tog(F, "coupled") },
+      7:  { label: "G-COMP", sub: () => (F.gcomp ? "ON" : "OFF"), lit: () => F.gcomp,
+            action: "v_ifcs_gravity_compensation_toggle", fx: tog(F, "gcomp") },
+      8:  { label: "SPD LIM", sub: () => (F.limiter ? "ON" : "OFF"), lit: () => F.limiter,
+            action: "v_ifcs_speed_limiter_toggle", fx: tog(F, "limiter") },
+      9:  null,
+      10: { label: "FLT RDY", action: "v_flightready" },
+      11: null, 12: null, 13: null, 14: null, 15: null,
+      16: null,
+      17: { label: "LIGHTS", sub: () => (F.lights ? "ON" : "OFF"), lit: () => F.lights,
+            action: "v_lights", fx: tog(F, "lights") },
+      18: { label: "PROX", sub: () => (F.prox ? "ASSIST" : "OFF"), lit: () => F.prox,
+            action: "v_ifcs_proximity_assist_toggle", fx: tog(F, "prox") },
+      19: { label: "VTOL", sub: () => F.vtol.toUpperCase(), lit: () => F.vtol === "deployed",
+            action: "v_vtol_toggle", fx: () => { F.vtol = F.vtol === "deployed" ? "retracted" : "deployed"; } },
+      20: { label: "GEAR", sub: () => F.gear.toUpperCase(), lit: () => F.gear === "down",
+            action: "v_toggle_landing_system", fx: gearToggle },
+    },
+  },
+};
+
+// OSB number -> [class, style]
+function osbPlace(k) {
+  if (k <= 5) return ["top", `left:${along(k - 1)}px;top:${EDGE}px`];
+  if (k <= 10) return ["r", `top:${along(k - 6)}px`];
+  if (k <= 15) return ["bot", `left:${along(15 - k)}px;top:${S - EDGE}px`];
+  return ["l", `top:${along(20 - k)}px`];
+}
+
+// ---------- page bodies ----------
+const annStrip = side => `<div class="ann">${Object.entries(st.ann[side]).map(([k, v]) =>
+  `<span class="${v.replace("_flashing", "")} ${v.endsWith("_flashing") ? "flash" : ""}">${k}</span>`).join("")}</div>`;
+
+const BODY = {
+  PWR() {
+    const g = P.groups, col = (k, nm) => {
+      const x = g[k];
+      return `<div class="col ${x.on && P.on ? "" : "off"}"><div class="pips">${
+        Array.from({ length: x.max }, (_, i) => `<i class="${i < x.level ? "f" : ""}"></i>`).join("")
+      }</div><b>${nm}</b><small>${x.on && P.on ? x.level + " / " + x.max : "OFF"}</small></div>`;
+    };
+    return `<div class="title">POWER PLANT</div>
+      <div class="pp"><div class="bar"><i style="width:calc(${(P.ppUsed / P.ppMax) * 100}% - 4px)"></i></div>
+        <span class="big">${P.ppUsed}</span><span class="unit">/ ${P.ppMax}</span></div>
+      <div class="cols">${col("wpn", "WPN")}${col("eng", "ENG")}${col("shd", "SHD")}</div>
+      <div class="comps">${P.comps.map(([nm, s]) => `<div><span>${nm}</span><span class="${s}">${
+        s === "caution" ? "CAUTION" : s.toUpperCase()}</span></div>`).join("")}</div>`;
+  },
+  LAND() {
+    const RMAX = 300, VMAX = 20;
+    const rPct = Math.min(1, F.ralt / RMAX) * 100;
+    const v = Math.max(-VMAX, Math.min(VMAX, F.vsi)), vPct = (Math.abs(v) / VMAX) * 50;
+    const sink = F.ralt < 40 && F.vsi < -5;
+    const gearWarn = F.ralt < 60 && F.gear !== "down";
+    return `<div class="land">
+      <div class="tape"><div class="lbl">R-ALT m</div><div class="fill" style="height:calc(${rPct}% - 4px)"></div>
+        <div class="mark" style="bottom:${(50 / RMAX) * 100}%"></div>
+        <div class="val" style="bottom:${Math.max(6, rPct)}%">${Math.round(F.ralt)}</div></div>
+      <div class="mid">
+        <div class="readouts"><div>SPD<b>${Math.round(F.speed)}</b></div><div>HDG<b>${String(Math.round(F.heading)).padStart(3, "0")}</b></div></div>
+        <div class="warn">${gearWarn ? "GEAR" : sink ? "SINK RATE" : ""}</div>
+        <div class="status">
+          <div class="${F.gear}">GEAR<b>${F.gear === "transit" ? "IN TRANSIT" : F.gear.toUpperCase()}</b></div>
+          <div class="${F.vtol === "deployed" ? "down" : ""}">VTOL<b>${F.vtol.toUpperCase()}</b></div>
+        </div>
+        <div class="title" style="margin:6px 0 2px">DOORS</div>
+        <div class="doors">${st.doors.map(([nm, o, l]) => `<div class="${o}"><span>${nm}</span><span>${o.toUpperCase()} · ${l.toUpperCase()}</span></div>`).join("")}</div>
+      </div>
+      <div class="tape vsi ${sink ? "sink" : ""}"><div class="lbl">V/S m/s</div><div class="zero"></div>
+        <div class="fill" style="${v >= 0 ? `bottom:50%;height:${vPct}%` : `top:50%;height:${vPct}%`}"></div>
+        <div class="val" style="bottom:${50 + (v / VMAX) * 46}%">${v > 0 ? "+" : ""}${F.vsi.toFixed(1)}</div></div>
+    </div>`;
+  },
+};
+
+// ---------- render ----------
+function drawSide(side) {
+  const el = document.getElementById(side), page = st.page[side], map = PAGES[side][page] || {};
+  const osbs = [];
+  PAGES[side].tabs.forEach((nm, i) => osbs[i + 1] = nm && { label: nm, sel: st.page[side] === nm, tab: nm });
+  for (let k = 6; k <= 20; k++) osbs[k] = map[k] || null;
+
+  let html = "";
+  for (let k = 1; k <= 20; k++) {
+    const o = osbs[k];
+    const [cls, sty] = osbPlace(k);
+    if (!o) { html += `<div class="osb ${cls} na" style="${sty}" data-k="${k}">—</div>`; continue; }
+    const lit = o.lit && o.lit(), sub = o.sub ? o.sub() : "";
+    const state = o.sel ? "sel" : st.armed && st.armed === o.guarded ? "armed" : lit ? "on" : "";
+    html += `<div class="osb ${cls} ${state}" style="${sty}" data-k="${k}">${o.label}${sub ? `<small>${sub}</small>` : ""}</div>`;
+  }
+  const body = BODY[page] ? BODY[page]() : `<div class="stub">${page}<br><small>not built yet</small></div>`;
+  html += `<div class="content">${annStrip(side)}${body}</div>`;
+  el.innerHTML = html;
+  el._osbs = osbs;
+}
+function draw() { drawSide("L"); drawSide("R"); }
+
+function press(side, k) {
+  const o = document.getElementById(side)._osbs[k];
+  if (!o) return;
+  if (o.tab) { st.page[side] = o.tab; return draw(); }
+  if (o.guarded && st.armed !== o.guarded) {          // first press arms, second fires
+    st.armed = o.guarded;
+    clearTimeout(press.t); press.t = setTimeout(() => { st.armed = null; draw(); }, 3000);
+    return draw();
+  }
+  st.armed = null;
+  act(o.action, o.fx);
+  const lbl = document.querySelector(`#${side} .osb[data-k="${k}"]`);
+  lbl && lbl.classList.add("hit"); setTimeout(() => lbl && lbl.classList.remove("hit"), 150);
+}
+for (const side of ["L", "R"]) {
+  document.getElementById(side).addEventListener("click", e => {
+    const t = e.target.closest(".osb"); t && press(side, +t.dataset.k);
+  });
+}
+
+// ---------- placement (respects Windows scaling) ----------
+function place() {
+  const dpr = devicePixelRatio || 1;
+  for (const side of ["L", "R"]) Object.assign(document.getElementById(side).style, {
+    left: POS[side][0] / dpr + "px", top: POS[side][1] / dpr + "px", transform: `scale(${1 / dpr})`,
+  });
+}
+addEventListener("resize", place);
+
+// ---------- fake approach loop: descend from 300 m, hover, touch down, climb back ----------
+let t0 = performance.now();
+setInterval(() => {
+  const t = ((performance.now() - t0) / 1000) % 60;
+  if (t < 35) { F.ralt = 300 * (1 - t / 35) ** 1.6; F.vsi = -Math.max(0.6, 14 * (1 - t / 35) ** 1.2); }
+  else if (t < 45) { F.ralt = Math.max(0, F.ralt - 0.12); F.vsi = F.ralt > 0 ? -0.8 : 0; }
+  else { F.ralt = Math.min(300, F.ralt + 2); F.vsi = 18; }
+  F.speed = F.ralt > 0 ? 4 + F.ralt / 8 : 0;
+  F.heading = (274 + Math.sin(t / 6) * 3 + 360) % 360;
+  st.ann.R.PROX = F.ralt < 25 && F.ralt > 0 ? "minor_on" : "nominal";
+  st.ann.L.COOL = t % 20 < 10 ? "minor_on" : "nominal";
+  draw();
+}, 100);
+
+place(); draw();
+</script>
+</body>
+</html>

@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SC Cougar MFDs — live v3</title>
+<style>
+  :root { --fg: #63d6ff; --dim: #4b9ab8; --faint: #2c6378; --ok: #5dffa8; --minor: #ffbf3a; --major: #ff4a3a; }
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; color: var(--fg);
+    font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; user-select: none; cursor: default; }
+  .mfd { position: fixed; width: 720px; height: 720px; transform-origin: 0 0; }
+  .osb { position: absolute; font-size: 19px; letter-spacing: .04em; white-space: nowrap; padding: 3px 7px;
+    border: 1.5px solid transparent; border-radius: 3px; cursor: pointer; line-height: 1.15; text-align: center;
+    transform: translateY(-50%); }
+  .osb.top, .osb.bot { transform: translate(-50%, -50%); }
+  .osb.l { left: 12px; text-align: left; } .osb.r { right: 12px; text-align: right; }
+  .osb small { display: block; font-size: 13px; color: var(--dim); }
+  .osb.on { border-color: var(--fg); background: #10465a; } .osb.on small { color: var(--fg); }
+  .osb.sel { color: #000; background: var(--fg); }
+  .osb.na { color: var(--faint); cursor: default; }
+  .osb.armed { color: #000; background: var(--minor); animation: blink .5s steps(1) infinite; }
+  .osb.hit { box-shadow: 0 0 0 3px #fff; }
+  .content { position: absolute; left: 132px; right: 132px; top: 92px; bottom: 96px; }
+  .ann { display: flex; gap: 6px; }
+  .ann span, .grid10 span { flex: 1; text-align: center; font-size: 15px; padding: 3px 0; border-radius: 2px;
+    border: 1px solid var(--faint); color: var(--faint); }
+  .nominal { color: var(--ok) !important; border-color: #1f5a3c !important; }
+  .minor { color: #000 !important; background: var(--minor); border-color: var(--minor) !important; }
+  .major { color: #fff !important; background: var(--major); border-color: var(--major) !important; }
+  .flash { animation: blink .5s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: .15; } }
+  .title { margin: 12px 0 8px; font-size: 14px; color: var(--dim); letter-spacing: .15em; }
+  .note { font-size: 12px; color: var(--dim); margin-top: 8px; }
+  .overlay { position: absolute; inset: 40px 0 0 0; display: grid; place-items: center; text-align: center;
+    font-size: 22px; color: var(--minor); border: 1px dashed var(--faint); background: #000c; }
+  .overlay small { display: block; font-size: 14px; color: var(--dim); margin-top: 6px; }
+
+  /* systems board */
+  .sys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 6px; }
+  .sys div { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px;
+    border: 1px solid var(--faint); font-size: 16px; }
+  .sys i { font-style: normal; font-size: 14px; padding: 1px 8px; border-radius: 2px; }
+  .sys .y i { background: var(--ok); color: #000; } .sys .n i { color: var(--dim); border: 1px solid var(--faint); }
+
+  /* lists */
+  .list div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--faint); padding: 4px 2px; font-size: 16px; }
+  .ok { color: var(--ok); } .warn { color: var(--minor); } .off { color: var(--dim); }
+  .boxes { display: flex; gap: 8px; margin-top: 10px; }
+  .boxes div { flex: 1; border: 1px solid var(--faint); padding: 6px; font-size: 13px; color: var(--dim); text-align: center; }
+  .boxes b { display: block; font-size: 26px; font-weight: normal; color: var(--fg); }
+
+  /* IFCS */
+  .ifcs { font-size: 15px; }
+  .ifcs div { display: grid; grid-template-columns: 1fr 70px 70px; align-items: center; border-bottom: 1px solid var(--faint); padding: 3px 2px; }
+  .ifcs i { font-style: normal; text-align: center; font-size: 12px; color: var(--faint); }
+  .ifcs i.y { color: #000; background: var(--ok); border-radius: 2px; }
+  .ifcs .hd { color: var(--dim); font-size: 12px; border: 0; }
+
+  /* alert grid */
+  .grid10 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .grid10 span { padding: 14px 0; font-size: 18px; }
+
+  /* ground under track (left MFD, pops up in LAND) */
+  .gnd svg { width: 100%; height: 300px; border: 1px solid var(--faint); margin-top: 6px; display: block; }
+  .gnd .cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .gnd .cells div { border: 1px solid var(--faint); padding: 3px 6px; font-size: 12px; color: var(--dim); }
+  .gnd .cells b { display: block; font-size: 20px; font-weight: normal; color: var(--fg); }
+  .gnd .cells .good { border-color: var(--ok); } .gnd .cells .good b { color: var(--ok); }
+  .gnd .cells .amb { border-color: var(--minor); } .gnd .cells .amb b { color: var(--minor); }
+
+  /* landing */
+  .land { position: absolute; inset: 66px 0 0 0; display: grid; grid-template-columns: 88px 1fr 88px; gap: 10px; }
+  .tape { position: relative; border: 1px solid var(--dim); }
+  .tape .fill { position: absolute; left: 2px; right: 2px; bottom: 2px; background: #1b5a72; }
+  .tape .mark { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--minor); }
+  .tape .lbl { position: absolute; top: -20px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--dim); }
+  .tape .val { position: absolute; left: 0; right: 0; text-align: center; font-size: 22px; transform: translateY(50%);
+    text-shadow: 0 0 4px #000, 0 0 4px #000; }
+  .vsi .zero { position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--dim); }
+  .vsi .fill { bottom: auto; } .vsi.sink .fill { background: var(--major); }
+  .mid { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+  .readouts { display: flex; justify-content: space-around; font-size: 15px; color: var(--dim); }
+  .readouts b { display: block; font-size: 26px; font-weight: normal; color: var(--fg); }
+  .status { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .status div { border: 1px solid var(--faint); padding: 6px 4px; font-size: 14px; color: var(--dim); }
+  .status b { display: block; font-size: 19px; font-weight: normal; color: var(--fg); }
+  .status .dep b { color: var(--ok); } .status .mov b { color: var(--minor); animation: blink .5s steps(1) infinite; }
+  .bigwarn { min-height: 30px; font-size: 22px; color: var(--major); animation: blink .5s steps(1) infinite; }
+  .toast { position: absolute; left: 0; right: 0; bottom: -4px; text-align: center; font-size: 16px; padding: 5px;
+    color: #000; background: var(--minor); border-radius: 2px; }
+  .toast.good { background: none; color: var(--ok); border: 1px solid #1f5a3c; }
+  /* FLT: shared */
+  .fl { position: absolute; inset: 40px 0 0 0; }
+  .fgrid { position: absolute; inset: 66px 0 0 0; display: grid; grid-template-columns: 78px 1fr 78px; gap: 10px; }
+  .modetag { position: absolute; top: 4px; right: 0; font-size: 12px; letter-spacing: .15em; color: var(--dim); }
+  .ctr { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .chips { display: flex; gap: 5px; }
+  .chips span { flex: 1; text-align: center; font-size: 13px; padding: 3px 0; border: 1px solid var(--faint); color: var(--dim); border-radius: 2px; }
+  .chips span.y { color: #000; background: var(--fg); border-color: var(--fg); }
+  .meter { font-size: 13px; color: var(--dim); }
+  .meter .bar { position: relative; height: 14px; border: 1px solid var(--dim); margin-top: 2px; }
+  .meter .bar i { position: absolute; left: 1px; top: 1px; bottom: 1px; background: #1b5a72; }
+  .meter .bar i.warn { background: var(--minor); } .meter .bar i.bad { background: var(--major); }
+  .meter .bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--minor); }
+  .meter b { float: right; font-weight: normal; color: var(--fg); }
+  .meter.eng .bar { box-shadow: 0 0 0 2px var(--fg); }
+  .big2 { font-size: 46px; line-height: 1; text-align: center; }
+  .big2 small { font-size: 15px; color: var(--dim); margin-left: 4px; }
+  /* altitude tape */
+  .atape { position: relative; border: 1px solid var(--dim); overflow: hidden; }
+  .atape .tk { position: absolute; left: 0; width: 10px; border-top: 1px solid var(--dim); }
+  .atape .tk.l { width: 18px; }
+  .atape .tl { position: absolute; left: 21px; font-size: 12px; color: var(--dim); transform: translateY(-50%); }
+  .atape .gnd { position: absolute; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(135deg, #5a3a12 0 6px, #000 6px 12px); border-top: 2px solid var(--minor); }
+  .atape .cur { position: absolute; left: 2px; right: 2px; top: 50%; transform: translateY(-50%); background: #000;
+    border: 1.5px solid var(--fg); font-size: 19px; text-align: center; padding: 2px 0; z-index: 2; }
+  .awrap { position: relative; } .awrap .atape { position: absolute; inset: 0 0 46px 0; }
+  .osb.sel small { color: #062833; }
+  .gclr { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; text-align: center; font-size: 12px; color: var(--dim);
+    border: 1px solid var(--faint); }
+  .gclr b { display: block; font-size: 18px; font-weight: normal; color: var(--fg); }
+  .gclr.warn b { color: var(--minor); }
+  .ttl { position: absolute; top: -20px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--dim); }
+  /* heading strip */
+  .hdg { position: relative; height: 34px; border: 1px solid var(--dim); overflow: hidden; }
+  .hdg .tk { position: absolute; bottom: 0; height: 7px; border-left: 1px solid var(--dim); }
+  .hdg .tk.l { height: 12px; }
+  .hdg .tl { position: absolute; top: 2px; font-size: 12px; color: var(--dim); transform: translateX(-50%); }
+  .hdg .cur { position: absolute; left: 50%; top: 0; transform: translateX(-50%); background: #000; border: 1.5px solid var(--fg);
+    font-size: 16px; padding: 0 6px; z-index: 2; }
+  /* FPA ladder */
+  .fpa { position: relative; height: 150px; border: 1px solid var(--faint); overflow: hidden; }
+  .fpa .ln { position: absolute; left: 30%; right: 30%; border-top: 1px dashed var(--faint); }
+  .fpa .ln.z { left: 6%; right: 6%; border-top: 1px solid var(--dim); }
+  .fpa .ln span { position: absolute; right: -28px; top: -9px; font-size: 11px; color: var(--dim); }
+  .fpa .fpm { position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid var(--ok); border-radius: 50%;
+    transition: transform .12s linear; }
+  .fpa .fpm::before, .fpa .fpm::after { content: ""; position: absolute; top: 8px; width: 16px; border-top: 2px solid var(--ok); }
+  .fpa .fpm::before { right: 20px; } .fpa .fpm::after { left: 20px; }
+  .fpa .lab { position: absolute; left: 6px; top: 4px; font-size: 12px; color: var(--dim); }
+  .fpa .trn { position: absolute; left: 6px; bottom: 4px; font-size: 12px; color: var(--dim); }
+  .fpa .trn b { font-weight: normal; color: var(--fg); }
+  .fpa .trn b.std { color: var(--ok); }
+  .fpw { position: absolute; left: 50%; width: 0; height: 0; }
+  .fpw .sr { position: absolute; width: 10px; border-top: 2px solid var(--dim); }
+  .fpa .val { position: absolute; right: 6px; top: 4px; font-size: 15px; }
+  /* space */
+  .cpl { text-align: center; font-size: 26px; padding: 6px; border: 1px solid var(--faint); letter-spacing: .1em; }
+  .cpl.dec { color: var(--minor); border-color: var(--minor); }
+  /* BIO */
+  .bio .who { display: flex; justify-content: space-between; font-size: 15px; color: var(--dim); margin: 10px 0 8px; }
+  .bio .who b { font-weight: normal; color: var(--fg); font-size: 18px; }
+  .bio .meter { margin-bottom: 9px; }
+  .bio .meter .bar { height: 16px; }
+  .bio .meter small { float: right; margin-right: 10px; color: var(--dim); }
+  .bio .meter i.ok2 { background: #1f7a4f; }
+  .bio .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .bio .cell { border: 1px solid var(--faint); padding: 5px 8px; font-size: 13px; color: var(--dim); }
+  .bio .cell b { display: block; font-size: 22px; font-weight: normal; color: var(--fg); }
+  .bio .cell.warn b { color: var(--minor); } .bio .cell.bad b { color: var(--major); }
+  .bio svg { display: block; width: 100%; height: 34px; }
+  #link { position: fixed; left: 760px; top: 10px; width: 400px; color: var(--dim); font-size: 13px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div id="L" class="mfd"></div>
+<div id="R" class="mfd"></div>
+<div id="link"></div>
+<script>
+// ===== layout (calibrated, physical px on the 1920x720 Prechen) =====
+const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
+const POS = { L: [n("lx", 30), n("ly", 0)], R: [n("rx", 1170), n("ry", 0)] };
+const WS_URL = q.get("ws") || "ws://127.0.0.1:8765";
+const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
+const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
+const PID = { L: /b351/i, R: /b352/i };        // F16 MFD 1 = left, F16 MFD 2 = right
+
+// ===== FLT mode thresholds (tweak here) =====
+const LAND_IN_M = 500;        // radar alt below this (or gear not up, or landed) -> LAND
+const LAND_OUT_M = 700;       // back to ATMO above this, with the gear up
+const LAND_TAPE_M = 600;      // top of the LAND page's radar-altitude tape
+const LAND_IN_SPD = 100;      // radar-only LAND needs you slower than this (m/s); low fast flying stays ATMO
+const LAND_OUT_SPD = 130;     // leave LAND (gear up) above this speed, or above LAND_OUT_M
+const RALT_SHOW_M = 1000;     // ATMO: show ground clearance below this radar altitude
+const RALT_WARN_M = 150;      // ...in amber below this
+const LAND_IN_HOLD_MS = 1500;  // radar must stay below LAND_IN_M this long before LAND (radar readings jump around)
+const LAND_OUT_HOLD_MS = 3000; // conditions must stay clear this long before leaving LAND
+const SPACE_IN_DENS = 0.005;  // air density below this (or none) -> SPACE
+const SPACE_OUT_DENS = 0.01;  // back to ATMO above this
+const NAV_JUMP_DENS = 0.04;   // in NAV mode, jump to the NAV page only once air density is below this (~12 km at microTech)
+const NAV_BACK_DENS = 0.05;   // back to FLT if the air gets thicker than this while still in NAV mode
+const BIO_LOW = 25;           // food/water "low" level (%) for the time-to-low estimate
+const STD_RATE = 3;           // turn coordinator: standard-rate turn, deg/s (2-minute 360)
+const STD_TILT = 20;          // wing tilt (deg) that marks a standard-rate turn
+const TURN_WINDOW_MS = 600;   // heading history used for the turn rate
+const RALT_ECHO_MIN_M = 300;  // radar dropout: the game reports sea-level altitude as radar altitude for a few seconds.
+const RALT_ECHO_TOL_M = 3;    // radar within this of altitude (and altitude above RALT_ECHO_MIN_M) = possible dropout
+// Altitude callouts (LAND): one WAV per height in mfd\callouts (e.g. 500.wav). Missing files are skipped.
+const CALLOUTS = [500, 400, 300, 200, 100, 50, 40, 30, 20, 10];
+const CALLOUT_DIR = "callouts/";
+const CALLOUT_NEEDS_GEAR = true; // true: only with gear coming down / down. false: also whenever FLT is in LAND mode
+const CALLOUT_VS = -0.5;      // only while descending faster than this (m/s)
+const CALLOUT_REARM = h => h * 1.25 + 5;   // a callout plays again after climbing back above this (500 -> 630 m, 20 -> 30 m)
+const CALLOUT_STALE_MS = 5000;
+// Warnings (sound + the big word on the LAND page). Heights are above the gear, like the callouts.
+// Tuned on flights 1-4: CHECK GEAR never fires on late-but-normal gear drops; SINK RATE
+// (flight 3 first landing: the steepest approach, still -10 m/s at 5 m above the gear).
+const SINK_H = 100;           // SINK RATE below this height...
+const SINK_VS = -8;           // ...sinking faster than this (m/s)...
+const SINK_TTG_S = 4;         // ...and ground less than this many seconds away at that rate
+const SINK_REPEAT_MS = 3000;
+const CHKGEAR_H = 40;         // CHECK GEAR: gear up below this height... (25 fired only ~1.5 s before the 12-08 belly landing)
+const CHKGEAR_SPD = 15;       // ...slower than this (m/s, so low fast passes don't count)...
+const CHKGEAR_VS = -1;        // ...descending...
+const CHKGEAR_HOLD_MS = 1000; // ...for this long
+const CHKGEAR_REPEAT_MS = 4000; // last height older than this is forgotten (no "late" callouts from an old approach)
+const SPACE_RALT_M = 20000;
+// Ground under track (left MFD "GND", pops up in LAND). Tail = how far the tail sits behind the radar point.
+// Connie measured ~35-45 m on 2026-12-08 (tower flyby, lights as marker) -> L.
+const TERR_SIZES = { S: 10, M: 20, L: 40, XL: 70 };
+const TERR_EDGE_M = 6;        // ground jumping at least this much...
+const TERR_EDGE_SLOPE = 2;    // ...and steeper than this (metres up per metre along) = an edge (tower lip: +15 / -13 m)
+const TERR_TURN_DEG = 25;     // turned more than this since an edge -> it's no longer behind the tail
+const TERR_MARGIN_M = 5;      // extra distance before TAIL CLEAR
+const TERR_KEEP_M = 300;      // trail kept (metres travelled)
+const TERR_RANGES = [60, 120, 200];
+const TERR_BACK_MS = 5000;    // pop-up goes back this long after landing / leaving LAND   // radar readings above this don't count as "near ground" for SPACE (seen: 50 km, 523 km, 56,000 km)
+const RALT_JUMP_M = 100;      // ...only if radar jumped up by more than this to get there
+const RALT_ECHO_MAX_MS = 25000; // longest dropout seen was 19 s; after this, believe it
+
+// ===== telemetry =====
+let link = "connecting", F = null, lastFrame = 0, fps = 0, fpsCount = 0, ws;
+const g = path => path.split(".").reduce((a, k) => (a == null ? undefined : a[k]), F);
+const V = p => g("vehicle.state." + p);
+const avail = p => { const a = V("flight.settings." + p); return a ? { e: !!a.enabled, a: !!a.active } : null; };
+const short = s => String(s || "").replace(/_\d{6,}$/, "").replace(/_/g, " ");
+const dep = s => (s || "").replace("VEHICLE_COMPONENT_DEPLOYMENT_STATE_", "");
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => { link = "bridge"; };
+  ws.onclose = () => { link = "nobridge"; F = null; setTimeout(connect, 2000); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.ack) { onAck(m); return; }
+    link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
+    if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); }
+  };
+}
+setInterval(() => { fps = fpsCount; fpsCount = 0; }, 1000);
+
+let pressLog = [];
+const pending = {}, toast = {};          // action -> side that pressed it; side -> {text, ok, t}
+function send(action, side) {
+  if (!action) return;
+  if (!ws || ws.readyState !== 1) { toast[side] = { text: "NO LINK — bridge not running", ok: false, t: performance.now() }; return; }
+  ws.send(JSON.stringify({ press: action }));
+  pending[action] = side;
+}
+function onAck(m) {
+  const side = pending[m.ack] || "L";
+  delete pending[m.ack];
+  pressLog.unshift(`${new Date().toTimeString().slice(0, 8)} ${m.ack}: ${m.why}`); pressLog.length = Math.min(pressLog.length, 6);
+  const why = { "unbound": "NO KEYBOARD BIND — set one in SC", "SC not in front": "SC IS NOT THE WINDOW IN FRONT",
+                "dry run": "DRY RUN — not sent", "unknown action": "UNKNOWN ACTION" }[m.why] || m.why.toUpperCase();
+  toast[side] = { text: m.ok ? why : why + " · " + m.ack.replace(/^v_/, ""), ok: m.ok, t: performance.now() };
+}
+
+// ===== pages =====
+const st = { page: { L: "PWR", R: "FLT" }, armed: null, bioAuto: true, bioJumped: false, bioPrev: "PWR", footWas: false, flt: { pin: null, auto: null }, navAuto: false, radar: { echo: false, prev: null, since: 0 } };
+const TABS = { L: ["PWR", "WPN", "ALRT", "BIO", "GND"], R: ["FLT", "IFCS", "NAV", null, null] };
+const pw = k => !!V("power." + k);
+const flag = (label, on, action, sub) => ({ label, sub: () => sub ? sub() : (on() ? "ON" : "OFF"), lit: on, action });
+
+// FLT mode buttons: pinned mode = filled, auto-chosen mode = outlined with "auto"
+const modeBtn = m => ({ label: m,
+  sub: () => (st.flt.pin === m ? "PINNED" : !st.flt.pin && st.flt.auto === m ? "auto" : ""),
+  lit: () => !st.flt.pin && st.flt.auto === m, selFn: () => st.flt.pin === m,
+  fn: () => (st.flt.pin = st.flt.pin === m ? null : m) });
+
+const OSB = {
+  PWR: {
+    6: { label: "ENG +", action: "v_engineering_assignment_engine_increase" },
+    7: { label: "ENG −", action: "v_engineering_assignment_engine_decrease" },
+    8: { label: "ENG MAX", action: "v_engineering_assignment_engine_max" },
+    9: flag("ENG", () => pw("engines"), "v_power_toggle_thrusters"),
+    10: { label: "RESET", action: "v_engineering_assignment_reset" },
+    12: flag("SHD", () => pw("shield_generators"), "v_power_toggle_shields"),
+    13: { label: "SHD MAX", action: "v_engineering_assignment_shields_max" },
+    14: { label: "SHD +", action: "v_engineering_assignment_shields_increase" },
+    15: { label: "SHD −", action: "v_engineering_assignment_shields_decrease" },
+    16: { label: "MASTER", sub: () => (st.armed === "master" ? "PRESS AGAIN" : pw("powerplants") ? "ON" : "OFF"),
+          lit: () => pw("powerplants"), guarded: "master", action: "v_power_toggle" },
+    17: flag("WPN", () => pw("weapons"), "v_power_toggle_weapons"),
+    18: { label: "WPN MAX", action: "v_engineering_assignment_weapons_max" },
+    19: { label: "WPN −", action: "v_engineering_assignment_weapons_decrease" },
+    20: { label: "WPN +", action: "v_engineering_assignment_weapons_increase" },
+  },
+  WPN: {
+    6: { label: "DECOY", sub: () => "LAUNCH", action: "v_weapon_countermeasure_decoy_launch" },
+    7: { label: "NOISE", sub: () => "LAUNCH", action: "v_weapon_countermeasure_noise_launch" },
+    20: { label: "GIMBAL", sub: () => (g("weapons.settings.gimbals_locked") ? "LOCKED" : "FREE"),
+          lit: () => !!g("weapons.settings.gimbals_locked"), action: "v_weapon_gimbals_state_toggle" },
+  },
+  ALRT: {},
+  GND: {
+    20: { label: "SIZE", sub: () => `${tr.size()} · ${TERR_SIZES[tr.size()]} m`,
+          fn: () => { const k = Object.keys(TERR_SIZES), c = tr.cls(); tr.sizes[c] = k[(k.indexOf(tr.size()) + 1) % k.length];
+                      store.set("terrain.sizes", tr.sizes); } },
+    19: { label: "DIR", sub: () => (tr.dir === "REV" ? "REVERSE" : "FORWARD"), selFn: () => tr.dir === "REV",
+          fn: () => { tr.dir = tr.dir === "REV" ? "FWD" : "REV"; } },
+    18: { label: "RANGE", sub: () => TERR_RANGES[tr.range] + " m",
+          fn: () => { tr.range = (tr.range + 1) % TERR_RANGES.length; store.set("terrain.range", tr.range); } },
+    17: { label: "CLEAR", sub: () => "trail", fn: () => { tr.pts = []; tr.edges = []; tr.lastG = null; } },
+    16: { label: "AUTO", sub: () => (tr.auto ? "POP-UP ON" : "OFF"), lit: () => tr.auto,
+          fn: () => { tr.auto = !tr.auto; store.set("terrain.auto", tr.auto); } },
+    10: { label: "BACK", sub: () => (tr.jumped ? "to " + tr.prev : ""),
+          fn: () => { st.page.L = tr.jumped ? tr.prev : "PWR"; tr.jumped = false; tr.dismissed = true; } },
+  },
+  BIO: {
+    15: { label: "AUTO", sub: () => (st.bioAuto ? "ON FOOT → BIO" : "OFF"), lit: () => st.bioAuto,
+          fn: () => { st.bioAuto = !st.bioAuto; } },
+  },
+  FLT: {
+    9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),   // ESP moved to IFCS only
+    16: flag("CRUISE", () => !!(avail("ifcs_cruise_mode") || {}).e, "v_ifcs_throttle_swap_mode"),
+    15: { label: "AUTO", sub: () => (st.flt.pin ? "" : "ON"), lit: () => !st.flt.pin, fn: () => (st.flt.pin = null) },
+    14: modeBtn("LAND"), 13: modeBtn("ATMO"), 12: modeBtn("SPACE"),
+    11: { label: "CALLOUT", sub: () => (co.blocked ? "NO AUDIO" : co.muted ? "MUTED" : "ON"), lit: () => !co.muted && !co.blocked,
+          fn: () => {                     // unmuting plays one callout as a sound check
+            co.muted = !co.muted; store.set("callouts.muted", co.muted);
+            if (!co.muted) { const hs = CALLOUTS.filter(t => coAudio[t]); hs.length && playCallout(Math.min(...hs), true); }
+          } },
+    6: flag("CPLD", () => !!(avail("ifcs_coupled") || {}).e, "v_ifcs_vector_decoupling_toggle"),
+    7: flag("G-COMP", () => !!(avail("ifcs_gravity_compensation") || {}).e, "v_ifcs_gravity_compensation_toggle"),
+    8: flag("SPD LIM", () => !!(avail("ifcs_speed_limiter") || {}).e, "v_ifcs_speed_limiter_toggle"),
+    10: { label: "FLT RDY", action: "v_flightready" },
+    17: flag("LIGHTS", () => !!V("lights_enabled"), "v_lights"),
+    18: flag("PROX", () => !!(avail("ifcs_proximity_assist") || {}).e, "v_ifcs_proximity_assist_toggle"),
+    19: { label: "VTOL", sub: () => dep(V("flight.state.vtol")) || "—", lit: () => dep(V("flight.state.vtol")) === "DEPLOYED", action: "v_vtol_toggle" },
+    20: { label: "GEAR", sub: () => dep(V("flight.state.gear")) || "—", lit: () => dep(V("flight.state.gear")) === "DEPLOYED", action: "v_toggle_landing_system" },
+  },
+  IFCS: {
+    20: flag("CPLD", () => !!(avail("ifcs_coupled") || {}).e, "v_ifcs_vector_decoupling_toggle"),
+    19: flag("ESP", () => !!(avail("ifcs_esp") || {}).e, "v_ifcs_toggle_esp"),
+    18: { label: "G-SAFE", sub: () => ((avail("ifcs_g_safe") || {}).e ? "ON" : "OFF"), lit: () => !!(avail("ifcs_g_safe") || {}).e,
+          action: () => ((avail("ifcs_g_safe") || {}).e ? "v_ifcs_gsafe_off" : "v_ifcs_gsafe_on") },
+    17: flag("CRUISE", () => !!(avail("ifcs_cruise_mode") || {}).e, "v_ifcs_throttle_swap_mode"),
+    16: flag("STAB", () => !!(avail("ifcs_stability") || {}).e, "v_ifcs_stability_toggle"),
+    6: flag("SPD LIM", () => !!(avail("ifcs_speed_limiter") || {}).e, "v_ifcs_speed_limiter_toggle"),
+    7: flag("PROX", () => !!(avail("ifcs_proximity_assist") || {}).e, "v_ifcs_proximity_assist_toggle"),
+    8: flag("G-COMP", () => !!(avail("ifcs_gravity_compensation") || {}).e, "v_ifcs_gravity_compensation_toggle"),
+    9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),
+  },
+  NAV: {},
+};
+
+const annCls = s => {
+  s = (s || "").replace("ANNUNCIATOR_STATE_", "").toLowerCase();
+  if (!s || s === "off" || s === "unspecified") return "";
+  return (s.startsWith("major") ? "major" : s.startsWith("minor") ? "minor" : "nominal") + (s.endsWith("flashing") ? " flash" : "");
+};
+const ANN = { L: [["pwr", "PWR"], ["wpn", "WPN"], ["thr", "THR"], ["shld", "SHLD"], ["cool", "COOL"]],
+              R: [["qdrv", "QDRV"], ["radr", "RADR"], ["prox", "PROX"], ["hit", "HIT"], ["misl", "MISL"]] };
+const annStrip = side => `<div class="ann">${ANN[side].map(([k, t]) => `<span class="${annCls(V("annunciators." + k))}">${t}</span>`).join("")}</div>`;
+
+function overlayBio() {
+  if (link === "nobridge") return `NO LINK<small>bridge.py is not running</small>`;
+  if (link === "nogame") return `NO GAME<small>start SC with telemetry on</small>`;
+  if (link === "spawn" || !F) return `WAITING<small>frames start once you have spawned</small>`;
+  if (performance.now() - lastFrame > 2000) return `STALE<small>no frame for 2 s</small>`;
+  if (!g("actor.vitals")) return `NO VITALS<small>no actor data in the stream</small>`;
+  return null;
+}
+function overlay() {
+  if (link === "nobridge") return `NO LINK<small>bridge.py is not running</small>`;
+  if (link === "nogame") return `NO GAME<small>start SC with telemetry on</small>`;
+  if (link === "spawn" || !F) return `WAITING<small>frames start once you have spawned</small>`;
+  if (performance.now() - lastFrame > 2000) return `STALE<small>no frame for 2 s</small>`;
+  if (!g("vehicle.state")) return `NOT SEATED<small>sit in a pilot seat</small>`;
+  return null;
+}
+
+const BODY = {
+  PWR() {
+    const sys = [["POWER PLANT", "powerplants"], ["ENGINES", "engines"], ["WEAPONS", "weapons"], ["SHIELD GEN", "shield_generators"],
+      ["SHIELD EMIT", "shield_emitters"], ["COOLERS", "coolers"], ["LIFE SUPPORT", "life_support"], ["GRAV GEN", "gravity_generators"],
+      ["SENSORS", "sensors"]];
+    return `<div class="title">SYSTEMS · ${short(V("class_name"))}</div>
+      <div class="sys">${sys.map(([t, k]) => `<div class="${pw(k) ? "y" : "n"}"><span>${t}</span><i>${pw(k) ? "ON" : "OFF"}</i></div>`).join("")}</div>
+      <div class="note">Telemetry reports on/off only. +/−/MAX send keys with no level feedback.</div>`;
+  },
+  WPN() {
+    const list = g("weapons.weapons") || [], cm = g("weapons.countermeasures") || [];
+    const cmv = t => { const c = cm.find(x => x.type === "COUNTERMEASURE_TYPE_" + t); return c ? c.amount || 0 : 0; };
+    return `<div class="title">WEAPONS · ${list.filter(w => w.ready_to_fire).length} / ${list.length} READY</div>
+      <div class="list">${list.map(w => `<div><span>${short(w.name)}</span><span class="${w.ready_to_fire ? "ok" : w.is_powered ? "warn" : "off"}">${
+        w.ready_to_fire ? "READY" : w.is_powered ? "NOT READY" : "NO POWER"}</span></div>`).join("") || "<div><span>none</span></div>"}</div>
+      <div class="boxes"><div>DECOY<b>${cmv("DECOY")}</b></div><div>NOISE<b>${cmv("NOISE")}</b></div>
+        <div>GIMBALS<b>${g("weapons.settings.gimbals_locked") ? "LOCK" : "FREE"}</b></div></div>`;
+  },
+  BIO() {
+    const vt = g("actor.vitals") || {}, as = g("actor.state") || {}, env = g("actor.environment") || {};
+    const pct = x => (x && x.max ? (100 * x.current) / x.max : null);
+    const loc = (as.locomotion || "").replace("ACTOR_LOCOMOTION_STATE_", "").replace("_", " ") || "—";
+    const role = (as.crew_role || "").replace("ACTOR_CREW_ROLE_", "");
+    const bar = (label, p, extra, warnAt, badAt) => {
+      const cls = p == null ? "" : p <= badAt ? "bad" : p <= warnAt ? "warn" : "ok2";
+      return `<div class="meter">${label}<b>${p == null ? "—" : Math.round(p) + "%"}</b>${extra ? `<small>${extra}</small>` : ""}
+        <div class="bar"><i class="${cls}" style="width:calc(${Math.max(0, Math.min(100, p || 0))}% - 2px)"></i></div></div>`;
+    };
+    const hp = pct(vt.health), o2 = pct(vt.oxygen), food = vt.hunger ? +vt.hunger.current : null, water = vt.thirst ? +vt.thirst.current : null;
+    const hr = vt.heart_rate == null ? null : +vt.heart_rate;
+    const bt = vt.body_temperature ? +vt.body_temperature.current : null;
+    const btCls = bt == null ? "" : bt < 35 || bt > 39 ? "bad" : bt < 35.8 || bt > 38 ? "warn" : "";
+    const hrCls = hr == null ? "" : hr > 150 ? "bad" : hr > 120 ? "warn" : "";
+    const air = env.breathable_atmosphere;
+    const pts = bio.hr.map((v, i) => `${(i / 119) * 100},${34 - Math.max(0, Math.min(1, (v - 40) / 120)) * 32}`).join(" ");
+    return `<div class="bio">
+      <div class="who"><span>STATE<br><b>${loc}</b></span><span style="text-align:right">${role ? "ROLE<br><b>" + role + "</b>" : ""}</span></div>
+      ${bar("HEALTH", hp, "", 50, 25)}
+      ${bar("OXYGEN", o2, air ? "" : "no breathable air", 50, 25)}
+      ${bar("FOOD", food, timeToLow("f", food), BIO_LOW, 10)}
+      ${bar("WATER", water, timeToLow("w", water), BIO_LOW, 10)}
+      <div class="row">
+        <div class="cell ${hrCls}">HEART<b>${hr == null ? "—" : Math.round(hr)} <span style="font-size:13px;color:var(--dim)">bpm</span></b>
+          <svg viewBox="0 0 100 34" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="var(--ok)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></div>
+        <div class="cell ${btCls}">BODY TEMP<b>${bt == null ? "—" : bt.toFixed(1)} <span style="font-size:13px;color:var(--dim)">°C</span></b>
+          <span>suit pressure ${vt.pressure == null ? "—" : (+vt.pressure).toFixed(2)}</span></div>
+        <div class="cell ${air === false ? "bad" : ""}">AIR<b>${air === false ? "NOT BREATHABLE" : air ? "BREATHABLE" : "—"}</b></div>
+        <div class="cell">OUTSIDE<b>${env.external_temperature == null ? "—" : Math.round(+env.external_temperature) + " °C"}</b></div>
+      </div></div>`;
+  },
+  GND() {
+    const L = TERR_SIZES[tr.size()], R = TERR_RANGES[tr.range], rev = tr.dir === "REV";
+    const hNow = tr.hNow, d0 = tr.dist, W = 456, H = 300;
+    const xr = rev ? W * 0.2 : W * 0.8;                     // where the radar point sits; trail goes behind the tail (FWD) or ahead (REV)
+    const px = W * 0.8 / R;
+    const xOf = back => (rev ? xr + back * px : xr - back * px);
+    const pts = tr.pts.filter(p => d0 - p.d <= R + 5);
+    const base = tr.z - (hNow ?? 0);                         // ground under the radar point now = 0
+    const ys = pts.map(p => p.g - base);
+    const top = Math.max(30, (hNow ?? 0) + 15, ...ys.map(v => v + 5)), bot = Math.min(-10, ...ys.map(v => v - 5));
+    const yOf = v => 10 + (top - v) / (top - bot) * (H - 30);
+    let grid = "";
+    // Grid step grows with the span so lines/labels stay >= ~22 px apart (a 240 m span at 10 m steps was unreadable).
+    // Labels too close to the distance scale at the bottom are skipped.
+    const span = top - bot, step = [10, 20, 25, 50, 100, 200, 500].find(s => s / span * (H - 30) >= 22) || 1000;
+    for (let v = Math.ceil(bot / step) * step; v <= top; v += step) {
+      const y = yOf(v);
+      grid += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="${v === 0 ? "#24506a" : "#16384a"}"/>`
+        + (y < H - 26 ? `<text x="4" y="${y - 2}" fill="var(--dim)" font-size="11">${v}</text>` : "");
+    }
+    for (let b = 0; b <= R; b += R / 4)
+      grid += `<text x="${Math.max(2, Math.min(W - 24, xOf(b) - 8))}" y="${H - 4}" fill="var(--dim)" font-size="11">${Math.round(b)}</text>`;
+    let line = "", prevD = null;
+    pts.forEach(p => { const x = xOf(d0 - p.d), y = yOf(p.g - base);
+      line += (prevD != null && Math.abs(p.d - prevD) > 15 ? "M" : line ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1); prevD = p.d; });
+    const turned = e => angDiff(tr.hdg, e.hdg) > TERR_TURN_DEG;
+    const edges = tr.edges.filter(e => d0 - e.d <= R).map(e =>
+      `<line x1="${xOf(d0 - e.d)}" x2="${xOf(d0 - e.d)}" y1="${yOf(e.g1 - base)}" y2="${yOf(e.g0 - base)}" stroke="${turned(e) ? "var(--faint)" : "var(--minor)"}" stroke-width="3"/>`).join("");
+    // ship: generic outline, radar point at xr, tail L behind it, nose ~L/2 ahead (rough), drawn at the current height
+    const yb = yOf(hNow ?? 0), sx = rev ? -1 : 1, nose = xr + sx * L * 0.5 * px, tail = xr - sx * L * px;
+    // chart-style marker: fuselage line at gear height, tail fin straight up at the tail, and a small barb at the nose
+    // (a backwards L leaning back ~40 deg) showing which way the ship faces. Mirrored in REVERSE.
+    const fin = 18, barb = 13, ba = 40 * Math.PI / 180;
+    const bx = nose - sx * barb * Math.sin(ba), by = yb - barb * Math.cos(ba);
+    const ship = hNow == null ? "" : `<path d="M${tail},${yb - fin} L${tail},${yb} L${nose},${yb} L${bx},${by}" fill="none" stroke="#e6efe8" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <line x1="${tail}" x2="${tail}" y1="${yb - 30}" y2="${H - 18}" stroke="var(--minor)" stroke-dasharray="3 3"/>
+      <text x="${tail - sx * 4}" y="${Math.max(24, yb - 34)}" fill="var(--minor)" font-size="11" text-anchor="${rev ? "start" : "end"}">TAIL</text>
+      <circle cx="${xr}" cy="${yb}" r="4" fill="var(--ok)"/>
+      <line x1="${xr}" x2="${xr}" y1="${yb + 4}" y2="${yOf(0)}" stroke="var(--ok)" stroke-width="1" stroke-dasharray="2 3"/>
+      <circle cx="${xr}" cy="${yOf(0)}" r="3" fill="var(--ok)"/>`;
+    const svg = `<svg viewBox="0 0 ${W} ${H}">${grid}<path d="${line}" fill="none" stroke="var(--fg)" stroke-width="2.5"/>${edges}${ship}
+      <text x="${rev ? W - 6 : 30}" y="14" fill="var(--dim)" font-size="11" text-anchor="${rev ? "end" : "start"}">${rev ? "NOW → PASSED (AHEAD OF NOSE)" : "BEHIND ← NOW"}</text>
+      ${hNow == null ? `<text x="${W / 2}" y="${H / 2}" fill="var(--minor)" font-size="20" text-anchor="middle">NO RADAR</text>` : ""}</svg>`;
+    const s = tr.status();
+    const fl = tr.floor();
+    return `<div class="title">GROUND UNDER TRACK · HEADING ${String(Math.round(tr.hdg) % 360).padStart(3, "0")}°</div><div class="gnd">${svg}
+      <div class="cells">
+        <div>HEIGHT<b>${hNow == null ? "—" : hNow.toFixed(1) + " m"}</b></div>
+        <div>V/S<b>${(+V("flight.instruments.vertical_speed_indicator") || 0).toFixed(1)}</b></div>
+        <div class="${fl.cls}">FLOOR · LAST 20 m<b>${fl.text}</b></div>
+        <div>EDGE ${rev ? "PASSED" : "BEHIND"}<b>${s.edge == null ? "—" : Math.round(s.edge) + " m"}</b></div>
+        <div>TAIL (${tr.size()})<b>${L} m</b></div>
+        <div class="${s.cls}">TAIL<b>${s.text}</b></div>
+      </div>${s.note ? `<div class="note" style="color:var(--minor)">${s.note}</div>` : ""}</div>`;
+  },
+  ALRT() {
+    const all = [...ANN.L, ...ANN.R];
+    return `<div class="title">WARNING PANEL</div><div class="grid10">${all.map(([k, t]) => `<span class="${annCls(V("annunciators." + k))}">${t}</span>`).join("")}</div>`;
+  },
+  IFCS() {
+    const rows = [["COUPLED", "ifcs_coupled"], ["ESP", "ifcs_esp"], ["G-SAFE", "ifcs_g_safe"], ["CRUISE", "ifcs_cruise_mode"],
+      ["SPEED LIMITER", "ifcs_speed_limiter"], ["PROX ASSIST", "ifcs_proximity_assist"], ["PROX (LANDING)", "ifcs_proximity_assist_landing"],
+      ["STABILITY", "ifcs_stability"], ["GRAV COMP", "ifcs_gravity_compensation"], ["WIND COMP", "ifcs_wind_compensation"],
+      ["COMMAND", "ifcs_command_behaviour"], ["IFCS CORE", "ifcs_core"]];
+    return `<div class="title">FLIGHT CONTROL</div><div class="ifcs"><div class="hd"><span></span><span>ENABLED</span><span>ACTIVE</span></div>${
+      rows.map(([t, k]) => { const a = avail(k) || { e: false, a: false };
+        return `<div><span>${t}</span><i class="${a.e ? "y" : ""}">${a.e ? "ON" : "off"}</i><i class="${a.a ? "y" : ""}">${a.a ? "ON" : "off"}</i></div>`; }).join("")}</div>`;
+  },
+  FLT() {
+    return BODY[st.flt.pin || st.flt.auto || "ATMO"]();     // the bottom-row buttons show which mode and whether it's pinned
+  },
+  ATMO() {
+    const I = k => V("flight.instruments." + k);
+    const alt = num(I("altitude")), ra = radarAlt();
+    const vs = +I("vertical_speed_indicator") || 0, spd = +I("speed") || 0, hdg = +I("heading") || 0;
+    const fpa = spd > 5 ? Math.asin(Math.max(-1, Math.min(1, vs / spd))) * 180 / Math.PI : null;
+    return `<div class="fgrid">
+      ${altTape(alt, ra)}
+      <div class="ctr">${hdgStrip(hdg)}${fpaLadder(fpa)}
+        <div class="big2">${Math.round(spd)}<small>m/s</small></div>
+        ${gMeter()}${boostMeter()}${chips()}</div>
+      ${vsTape(vs, 200)}
+    </div>`;
+  },
+  SPACE() {
+    const spd = +V("flight.instruments.speed") || 0;
+    const cpl = !!(avail("ifcs_coupled") || {}).e;
+    return `<div class="fl" style="display:flex;flex-direction:column;gap:12px">
+      <div class="big2" style="font-size:64px;margin-top:10px">${Math.round(spd)}<small>m/s</small></div>
+      <div class="cpl ${cpl ? "" : "dec"}">${cpl ? "COUPLED" : "DECOUPLED"}</div>
+      ${chips(true)}${gMeter()}${boostMeter()}${h2Meter()}</div>`;
+  },
+  NAV() {
+    const spd = +V("flight.instruments.speed") || 0;
+    const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
+    return `<div class="fl" style="display:flex;flex-direction:column;gap:12px">
+      <div class="title" style="margin:8px 0 0">NAV MODE · QDRV ${q || "—"}${st.navAuto ? " · AUTO" : ""}</div>
+      <div class="big2" style="font-size:64px">${Math.round(spd)}<small>m/s</small></div>
+      ${chips(true)}${h2Meter()}${boostMeter()}
+      <div class="boxes"><div>SHIELDS<b>${pw("shield_generators") ? "ON" : "OFF"}</b></div><div>G<b>${(+V("flight.instruments.g_meter.current") || 0).toFixed(1)}</b></div></div>
+      <div class="note">Quantum travel state and QT fuel arrive with 5.0 telemetry.</div></div>`;
+  },
+  LAND() {
+    const RMAX = LAND_TAPE_M, VMAX = 20;
+    let ra = radarAlt();
+    const noRa = ra == null;
+    ra = noRa ? RMAX : ra;
+    const vs = +V("flight.instruments.vertical_speed_indicator") || 0;
+    const spd = +V("flight.instruments.speed") || 0;
+    const hdg = +V("flight.instruments.heading") || 0;
+    const landed = !!V("flight.state.is_landed");
+    const gear = dep(V("flight.state.gear")), vtol = dep(V("flight.state.vtol"));
+    const doors = V("doors");
+    const rPct = noRa ? 0 : Math.min(1, ra / RMAX) * 100, v = Math.max(-VMAX, Math.min(VMAX, vs)), vPct = (Math.abs(v) / VMAX) * 50;
+    const sink = co.sinkNow, gearWarn = co.gearNow;        // same rules as the voice warnings (trackCallouts)
+    const cls = s => s === "DEPLOYED" ? "dep" : /ING$/.test(s) ? "mov" : "";
+    return `<div class="land">
+      <div class="tape"><div class="lbl">R-ALT m</div><div class="fill" style="height:calc(${rPct}% - 4px)"></div>
+        <div class="mark" style="bottom:${(50 / RMAX) * 100}%"></div>
+        <div class="val" style="bottom:${noRa ? 50 : Math.max(6, Math.min(94, rPct))}%${noRa ? ";font-size:14px;color:var(--minor)" : ""}">${noRa ? "NO<br>RADAR" : Math.round(ra)}</div></div>
+      <div class="mid">
+        <div class="readouts"><div>SPD m/s<b>${Math.round(spd)}</b></div><div>HDG<b>${String(Math.round(hdg) % 360).padStart(3, "0")}</b></div>
+          <div>STATE<b style="font-size:20px">${landed ? "LANDED" : "FLYING"}</b></div></div>
+        <div class="bigwarn">${gearWarn ? "GEAR" : sink ? "SINK RATE" : ""}</div>
+        <div class="status"><div class="${cls(gear)}">GEAR<b>${gear || "—"}</b></div><div class="${cls(vtol)}">VTOL<b>${vtol || "—"}</b></div></div>
+        <div class="status"><div>LIGHTS<b>${V("lights_enabled") ? "ON" : "OFF"}</b></div>
+          <div>DOORS<b>${doors ? (doors.open_state || "").replace("DOOR_OPEN_STATE_", "") + " · " + (doors.lock_state || "").replace("DOOR_LOCK_STATE_", "") : "—"}</b></div></div>
+      </div>
+      <div class="tape vsi ${sink ? "sink" : ""}"><div class="lbl">V/S m/s</div><div class="zero"></div>
+        <div class="fill" style="${v >= 0 ? `bottom:50%;height:${vPct}%` : `top:50%;height:${vPct}%`}"></div>
+        <div class="val" style="bottom:${50 + (v / VMAX) * 46}%">${v > 0 ? "+" : ""}${vs.toFixed(1)}</div></div>
+    </div>`;
+  },
+};
+
+// ===== turn rate (for the turn-coordinator wings) =====
+// Rate of heading change, smoothed. Only near a body (air or radar reading; heading is frozen in open space), and spikes such as the
+// reference-frame switch at the atmosphere edge are thrown away. This is turn RATE, not bank: SC has no roll data.
+const turn = { hist: [], rate: 0, valid: false };
+// ===== altitude callouts =====
+// Height above the ground for callouts/warnings. The ship's parked radar reading (learned on every landing, kept per
+// ship class) is only needed with the gear up - see trackCallouts.
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const co = { muted: store.get("callouts.muted", false), off: store.get("callouts.offsets", {}), done: new Set(),
+             last: null, lastT: 0, playing: null, blocked: false, said: null, saidT: 0,
+             sinkNow: false, gearNow: false, cgSince: 0, cgLast: 0, srLast: 0 };
+const coAudio = {};
+for (const h of [...CALLOUTS, "sink-rate", "check-gear"]) {
+  const a = new Audio(CALLOUT_DIR + h + ".wav");
+  a.preload = "auto";
+  a.addEventListener("canplaythrough", () => (coAudio[h] = a), { once: true });   // only heights with a file count
+}
+const isWarn = h => typeof h === "string";
+function playCallout(h, test) {
+  const a = coAudio[h];
+  if (!a || (co.muted && !test)) return;
+  const busy = co.playing && !co.playing.paused && !co.playing.ended;
+  if (busy && isWarn(co.said) && !isWarn(h)) return;                // a warning is never cut off by a callout
+  if (co.playing && co.playing !== a) { co.playing.pause(); co.playing.currentTime = 0; }   // otherwise newest wins
+  a.currentTime = 0;
+  co.playing = a; co.said = h; co.saidT = performance.now();
+  a.play().then(() => (co.blocked = false)).catch(e => { co.blocked = e && e.name === "NotAllowedError"; });
+}
+// Gear up for radar purposes: the radar origin moves when the gear STARTS moving, so RETRACTING already
+// measures from the ship's reference point. (Recording 2026-12-09.)
+const gearUp = gear => gear === "RETRACTED" || gear === "RETRACTING";
+function trackCallouts() {
+  const now = performance.now();
+  co.sinkNow = co.gearNow = false;
+  if (!g("vehicle.state")) { co.last = null; co.done.clear(); return; }
+  const cls = V("class_name") || "?", landed = !!V("flight.state.is_landed");
+  const gear = dep(V("flight.state.gear")) || "RETRACTED";
+  const ra = radarAlt();                         // null in space and during radar dropouts
+  if (ra == null) return;                        // keep the last good height: after a dropout only the lowest crossed height plays
+  if (landed) {                                  // learn this ship's parked radar reading
+    if (Math.abs((co.off[cls] ?? -99) - ra) > 0.3 && ra < 40) { co.off[cls] = Math.round(ra * 10) / 10; store.set("callouts.offsets", co.off); }
+    co.last = null; co.done.clear(); return;
+  }
+  // Radar measures from the gear while the gear is coming down / down (reads ~1-2 m at touchdown), from the ship's
+  // reference point with the gear up, and jumps to that reference height (~14 m Connie, ~7 m Prowler) once landed.
+  // (Recordings 2026-12-04..07.) So: gear down = radar as is; gear up = radar minus the parked reading.
+  const h = gearUp(gear) ? ra - (co.off[cls] || 0) : ra;
+  const vs = +V("flight.instruments.vertical_speed_indicator") || 0, spd = +V("flight.instruments.speed") || 0;
+  // warnings
+  const lowSlow = gearUp(gear) && h < CHKGEAR_H && spd < CHKGEAR_SPD && vs < CHKGEAR_VS;
+  co.cgSince = lowSlow ? (co.cgSince || now) : 0;
+  co.gearNow = lowSlow && now - co.cgSince >= CHKGEAR_HOLD_MS;
+  co.sinkNow = h > 2 && h < SINK_H && vs < SINK_VS && h / -vs < SINK_TTG_S;
+  if (co.gearNow && now - co.cgLast >= CHKGEAR_REPEAT_MS) { co.cgLast = now; playCallout("check-gear"); }
+  else if (co.sinkNow && now - co.srLast >= SINK_REPEAT_MS) { co.srLast = now; playCallout("sink-rate"); }
+  // re-arm only when actually climbing back up: over buildings the radar jumps up and down while you descend
+  // (flight 2026-12-08 13:46: "two hundred" three times on one approach)
+  if (vs > 1) for (const t of [...co.done]) if (h > CALLOUT_REARM(t)) co.done.delete(t);
+  if (gearUp(gear) && (CALLOUT_NEEDS_GEAR || st.flt.auto !== "LAND")) { co.done.clear(); co.last = h; co.lastT = now; return; }
+  const last = co.last != null && now - co.lastT < CALLOUT_STALE_MS ? co.last : null;
+  if (last != null) {
+    const crossed = CALLOUTS.filter(t => coAudio[t] && last > t && h <= t && !co.done.has(t));
+    crossed.forEach(t => co.done.add(t));
+    if (crossed.length && vs < CALLOUT_VS) playCallout(Math.min(...crossed));
+  }
+  co.last = h; co.lastT = now;
+}
+
+function trackTurn() {
+  const h = V("flight.instruments.heading"), dens = +V("flight.instruments.atmospheric_density") || 0;
+  const ra = radarAlt();
+  const now = performance.now();
+  // near a body = some air OR a radar-altitude reading (airless moons); heading is meaningless in open space
+  if (h == null || (dens <= 0 && ra == null)) { turn.hist = []; turn.rate = 0; turn.valid = false; return; }
+  turn.hist.push({ t: now, h: +h });
+  while (turn.hist.length > 2 && now - turn.hist[0].t > TURN_WINDOW_MS) turn.hist.shift();
+  const a = turn.hist[0], b = turn.hist[turn.hist.length - 1], dt = (b.t - a.t) / 1000;
+  if (dt < 0.25) return;
+  const raw = ((((b.h - a.h) % 360) + 540) % 360 - 180) / dt;
+  if (Math.abs(raw) > 45) { turn.hist = [b]; turn.rate = 0; turn.valid = false; return; }   // jump, not a turn
+  turn.rate = turn.valid ? turn.rate * 0.6 + raw * 0.4 : raw;
+  turn.valid = true;
+}
+
+// ===== vitals history: food/water trend (time-to-low) and a 60 s heart-rate graph =====
+const bio = { trend: [], hr: [], lastTrend: 0, lastHr: 0 };
+function trackBio() {
+  const vt = g("actor.vitals");
+  if (!vt) return;
+  const now = performance.now();
+  if (now - bio.lastHr >= 500 && vt.heart_rate != null) {
+    bio.lastHr = now; bio.hr.push(+vt.heart_rate); if (bio.hr.length > 120) bio.hr.shift();
+  }
+  if (now - bio.lastTrend >= 5000) {
+    bio.lastTrend = now;
+    const f = vt.hunger ? +vt.hunger.current : null, w = vt.thirst ? +vt.thirst.current : null;
+    const last = bio.trend[bio.trend.length - 1];
+    if (last && ((f != null && f > last.f + 0.5) || (w != null && w > last.w + 0.5))) bio.trend = [];   // ate / drank
+    bio.trend.push({ t: now, f, w });
+    while (bio.trend.length && now - bio.trend[0].t > 10 * 60000) bio.trend.shift();
+  }
+}
+function timeToLow(key, cur) {               // from the last ~10 minutes of drain
+  if (cur == null) return "";
+  if (cur <= BIO_LOW) return "LOW";
+  const a = bio.trend[0], b = bio.trend[bio.trend.length - 1];
+  if (!a || !b || b.t - a.t < 120000 || a[key] == null) return "measuring…";
+  const perMin = (a[key] - b[key]) / ((b.t - a.t) / 60000);
+  if (perMin < 0.05) return "steady";
+  const min = (cur - BIO_LOW) / perMin;
+  return "low in ~" + (min >= 60 ? Math.floor(min / 60) + " h " + String(Math.round(min % 60)).padStart(2, "0") + " m" : Math.max(1, Math.round(min)) + " min");
+}
+
+// ===== FLT helpers =====
+const num = v => (v == null || v > 1e30 ? null : +v);         // 3.4e38 = "no reading"
+// Radar dropout (seen 2026-12-06 on takeoff/landing, 5-19 s): radar_altitude suddenly JUMPS to the sea-level altitude
+// while the ship is low over high ground. Over the sea radar = altitude legitimately, but it gets there smoothly, so
+// only a jump starts a dropout. During one, radarAlt() returns null (tapes show no reading) and the LAND logic treats
+// height as unknown. After RALT_ECHO_MAX_MS the reading is believed (e.g. flew off a cliff over water).
+const radarEcho = () => st.radar.echo;
+const radarAlt = () => (st.radar.echo ? null : num(V("flight.instruments.radar_altitude")));
+function trackRadar() {
+  const R = st.radar, now = performance.now();
+  const ra = num(V("flight.instruments.radar_altitude")), alt = num(V("flight.instruments.altitude"));
+  const near = ra != null && alt != null && alt > RALT_ECHO_MIN_M && Math.abs(ra - alt) < RALT_ECHO_TOL_M;
+  if (!near) { R.echo = false; R.prev = ra; return; }
+  if (!R.echo && R.prev != null && alt - R.prev > RALT_JUMP_M) { R.echo = true; R.since = now; }
+  if (R.echo && now - R.since > RALT_ECHO_MAX_MS) R.echo = false;
+  if (!R.echo) R.prev = ra;
+}
+function altTape(alt, ra) {
+  const gcBox = ra != null && ra < RALT_SHOW_M
+    ? `<div class="gclr ${ra < RALT_WARN_M ? "warn" : ""}">GND<b>${Math.round(ra)}</b></div>` : "";
+  // no sea-level altitude (seen around New Babbage 2026-12-08, missing in the game's own HUD too): keep the GND box
+  if (alt == null) return `<div class="awrap"><div class="ttl">ALT m</div><div class="atape"><div class="cur">—</div></div>${gcBox}</div>`;
+  const span = alt < 2000 ? 800 : alt < 10000 ? 3000 : 10000, step = span / 8;
+  const y = v => 50 - ((v - alt) / span) * 100;
+  let h = "";
+  for (let v = Math.ceil((alt - span / 2) / step) * step; v <= alt + span / 2; v += step) {
+    const big = Math.round(v / step) % 2 === 0;
+    h += `<div class="tk ${big ? "l" : ""}" style="top:${y(v)}%"></div>`;
+    if (big) h += `<div class="tl" style="top:${y(v)}%">${v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "k" : Math.round(v)}</div>`;
+  }
+  if (ra != null) { const gy = y(alt - ra); if (gy < 100) h += `<div class="gnd" style="top:${Math.max(0, gy)}%"></div>`; }
+  return `<div class="awrap"><div class="ttl">ALT m</div><div class="atape">${h}<div class="cur">${Math.round(alt)}</div></div>${gcBox}</div>`;
+}
+function vsTape(vs, VMAX) {          // square-root scale: fine near zero, still shows big climbs
+  const p = v => Math.sign(v) * Math.sqrt(Math.min(Math.abs(v), VMAX) / VMAX) * 46;
+  const ticks = [0, 10, 50, VMAX, -10, -50, -VMAX].map(v => `<div class="tk" style="position:absolute;left:0;width:8px;border-top:1px solid var(--dim);bottom:${50 + p(v)}%"></div>
+    <div style="position:absolute;left:11px;font-size:11px;color:var(--dim);bottom:${50 + p(v)}%;transform:translateY(50%)">${v}</div>`).join("");
+  return `<div class="tape vsi"><div class="lbl">V/S m/s</div>${ticks}<div class="zero"></div>
+    <div class="fill" style="${vs >= 0 ? `bottom:50%;height:${p(vs)}%` : `top:50%;height:${-p(vs)}%`};left:auto;width:16px;right:2px"></div>
+    <div class="val" style="bottom:${50 + p(vs)}%">${vs > 0 ? "+" : ""}${Math.round(vs)}</div></div>`;
+}
+function hdgStrip(hdg) {
+  const W = 90, y = d => 50 + (d / W) * 100;
+  const card = { 0: "N", 90: "E", 180: "S", 270: "W" };
+  let h = "";
+  for (let d = Math.ceil((hdg - W / 2) / 5) * 5; d <= hdg + W / 2; d += 5) {
+    const a = ((d % 360) + 360) % 360, x = y(d - hdg), big = a % 15 === 0;
+    h += `<div class="tk ${big ? "l" : ""}" style="left:${x}%"></div>`;
+    if (a % 30 === 0) h += `<div class="tl" style="left:${x}%">${card[a] || String(a / 10).padStart(2, "0")}</div>`;
+  }
+  return `<div class="hdg">${h}<div class="cur">${String(Math.round(hdg) % 360).padStart(3, "0")}</div></div>`;
+}
+function fpaLadder(fpa) {
+  const R = 30, y = d => 50 - (d / R) * 50;
+  const lines = [-20, -10, -5, 5, 10, 20].map(d => `<div class="ln" style="top:${y(d)}%"><span>${d}</span></div>`).join("");
+  // wings tilt with turn rate like a turn coordinator: tick marks = standard-rate turn (STD_RATE deg/s)
+  const tilt = turn.valid ? Math.max(-2 * STD_TILT, Math.min(2 * STD_TILT, (turn.rate / STD_RATE) * STD_TILT)) : 0;
+  const tip = 30, sy = Math.round(tip * Math.sin(STD_TILT * Math.PI / 180));
+  const ticks = `<div class="sr" style="left:${-tip - 6}px;top:${sy}px;transform:rotate(${-STD_TILT}deg)"></div>
+    <div class="sr" style="left:${tip - 4}px;top:${sy}px;transform:rotate(${STD_TILT}deg)"></div>
+    <div class="sr" style="left:${-tip - 6}px;top:0;opacity:.5"></div><div class="sr" style="left:${tip - 4}px;top:0;opacity:.5"></div>`;
+  const mk = fpa == null ? "" : `<div class="fpw" style="top:${Math.max(6, Math.min(94, y(fpa)))}%">${ticks}
+    <div class="fpm" style="transform:rotate(${tilt.toFixed(1)}deg)"></div></div>`;
+  const r = turn.rate, std = turn.valid && Math.abs(r) >= STD_RATE * 0.9;
+  const trn = turn.valid && Math.abs(r) >= 0.3 ? `<b class="${std ? "std" : ""}">${Math.abs(r).toFixed(1)}°/s ${r > 0 ? "R" : "L"}</b>` : "—";
+  return `<div class="fpa"><div class="lab">FPA</div><div class="val">${fpa == null ? "—" : (fpa > 0 ? "+" : "") + fpa.toFixed(1) + "°"}</div>
+    <div class="ln z" style="top:50%"></div>${lines}${mk}<div class="trn">TURN ${trn}</div></div>`;
+}
+function gMeter() {
+  const c = +V("flight.instruments.g_meter.current") || 0, mx = +V("flight.instruments.g_meter.max") || 0;
+  const top = Math.max(mx * 1.25, 2), cls = mx && c > mx ? "bad" : mx && c > mx * 0.8 ? "warn" : "";
+  return `<div class="meter">G LOAD<b>${c.toFixed(1)} / ${mx ? mx.toFixed(1) : "—"}</b><div class="bar">
+    <i class="${cls}" style="width:calc(${Math.min(1, c / top) * 100}% - 2px)"></i>${mx ? `<u style="left:${(mx / top) * 100}%"></u>` : ""}</div></div>`;
+}
+function boostMeter() {
+  const b = V("flight.instruments.boost") || {}, r = b.reserves == null ? 0 : +b.reserves;
+  return `<div class="meter ${b.engaged ? "eng" : ""}">BOOST${b.engaged ? " · ENGAGED" : ""}<b>${Math.round(r * 100)}%</b><div class="bar">
+    <i class="${b.critical ? "bad" : r < 0.25 ? "warn" : ""}" style="width:calc(${r * 100}% - 2px)"></i></div></div>`;
+}
+function h2Meter() {
+  const h = V("flight.instruments.hydrogen_fuel");
+  return `<div class="meter">HYDROGEN<b>${h == null ? "—" : Math.round(h * 100) + "%"}</b><div class="bar">
+    <i class="${h != null && h < 0.2 ? "warn" : ""}" style="width:calc(${(h || 0) * 100}% - 2px)"></i></div></div>`;
+}
+function chips(space) {
+  const on = k => !!(avail(k) || {}).e;
+  const list = space ? [["CRUISE", "ifcs_cruise_mode"], ["ESP", "ifcs_esp"], ["G-SAFE", "ifcs_g_safe"], ["LIM", "ifcs_speed_limiter"]]
+                     : [["CRUISE", "ifcs_cruise_mode"], ["LIM", "ifcs_speed_limiter"], ["CPLD", "ifcs_coupled"], ["ESP", "ifcs_esp"]];
+  return `<div class="chips">${list.map(([t, k]) => `<span class="${on(k) ? "y" : ""}">${t}</span>`).join("")}</div>`;
+}
+
+// ===== ground under track =====
+// Profile of the ground under the radar point vs distance travelled. No altitude needed: the ship's own height
+// change is integrated from V/S, so it works when sea-level altitude is missing (seen 2026-12-08).
+const angDiff = (a, b) => { const d = Math.abs(((a - b) % 360) + 360) % 360; return d > 180 ? 360 - d : d; };
+const tr = { pts: [], edges: [], dist: 0, z: 0, lastT: 0, lastG: null, hNow: null, hdg: 0, gearWas: null, gearT: 0,
+  dir: "FWD", range: store.get("terrain.range", 1), auto: store.get("terrain.auto", true), sizes: store.get("terrain.sizes", {}),
+  jumped: false, dismissed: false, prev: "PWR", offSince: 0, inLandWas: false,
+  cls() { return V("class_name") || "?"; },
+  size() { return this.sizes[this.cls()] || "M"; },
+  floor() {
+    const p = this.pts.filter(q => this.dist - q.d <= 20);
+    if (p.length < 4 || this.dist - p[0].d < 8) return { text: "—", cls: "" };
+    const deg = Math.atan2(p[p.length - 1].g - p[0].g, p[p.length - 1].d - p[0].d) * 180 / Math.PI;
+    const bumpy = this.edges.some(e => this.dist - e.d <= 20);
+    if (bumpy) return { text: "EDGE", cls: "amb" };
+    return Math.abs(deg) < 3 ? { text: "LEVEL", cls: "good" } : { text: `SLOPE ${Math.abs(deg).toFixed(0)}°`, cls: "amb" };
+  },
+  status() {
+    const L = TERR_SIZES[this.size()];
+    const near = this.edges.filter(e => this.dist - e.d <= L + 60);
+    const last = near.length ? near[near.length - 1] : null;
+    const edge = last ? this.dist - last.d : null;
+    if (this.dir === "REV") return { edge, text: "LEADING", cls: "amb", note: "REVERSE: the tail is moving into ground the radar hasn't crossed yet - no data there." };
+    if (!last) return { edge: null, text: "NO EDGE", cls: "" };
+    if (angDiff(this.hdg, last.hdg) > TERR_TURN_DEG) return { edge, text: "STALE", cls: "amb", note: "TURNED since the last edge - the trail is no longer behind the tail." };
+    const left = L + TERR_MARGIN_M - edge;
+    return left > 0 ? { edge, text: `CLEAR IN ${Math.ceil(left)} m`, cls: "amb", note: "TAIL OVER EDGE" } : { edge, text: "CLEAR", cls: "good" };
+  },
+};
+function trackTerrain() {
+  const now = performance.now(), dt = tr.lastT ? Math.min(0.5, (now - tr.lastT) / 1000) : 0;
+  tr.lastT = now;
+  if (!g("vehicle.state")) { tr.pts = []; tr.edges = []; tr.lastG = null; tr.hNow = null; return; }
+  const I = k => +V("flight.instruments." + k) || 0;
+  const spd = I("speed"), vs = I("vertical_speed_indicator"), landed = !!V("flight.state.is_landed");
+  const gear = dep(V("flight.state.gear")) || "RETRACTED";
+  tr.hdg = I("heading");
+  tr.z += landed ? 0 : vs * dt;
+  tr.dist += landed ? 0 : Math.sqrt(Math.max(0, spd * spd - vs * vs)) * dt;
+  if (gear !== tr.gearWas) { tr.gearWas = gear; tr.gearT = now; }       // radar origin moves when the gear moves: no edges then
+  const ra = radarAlt();
+  if (ra == null || ra > 1000) { tr.lastG = null; tr.hNow = null; return; }
+  const h = landed ? 0 : gearUp(gear) ? Math.max(0, ra - (co.off[tr.cls()] || 0)) : ra;
+  const gnd = tr.z - h;
+  tr.hNow = h;
+  if (tr.lastG && now - tr.gearT > 1500 && !landed) {
+    const dg = gnd - tr.lastG.g, dd = tr.dist - tr.lastG.d;
+    // Climbing or sinking almost straight up/down (hangar shafts): the radar beam slides off or onto a floor
+    // with no ground actually passing underneath. Not an edge. (Recording 2026-12-09, 14:59.6.)
+    const hsp = Math.sqrt(Math.max(0, spd * spd - vs * vs)), vertical = Math.abs(vs) > 1 && hsp < 0.5 * Math.abs(vs);
+    if (!vertical && Math.abs(dg) >= TERR_EDGE_M && Math.abs(dg) / Math.max(dd, 0.3) >= TERR_EDGE_SLOPE && dd < 15) {
+      const prevE = tr.edges[tr.edges.length - 1];
+      if (prevE && tr.dist - prevE.d < 3) { prevE.g1 = gnd; prevE.d = tr.dist; }
+      else tr.edges.push({ d: tr.dist, g0: tr.lastG.g, g1: gnd, hdg: tr.hdg });
+    }
+  }
+  const lp = tr.pts[tr.pts.length - 1];
+  if (!lp || tr.dist - lp.d >= 0.5 || Math.abs(gnd - lp.g) > 1) tr.pts.push({ d: tr.dist, g: gnd });
+  while (tr.pts.length && tr.dist - tr.pts[0].d > TERR_KEEP_M) tr.pts.shift();
+  while (tr.edges.length && tr.dist - tr.edges[0].d > TERR_KEEP_M) tr.edges.shift();
+  tr.lastG = { g: gnd, d: tr.dist };
+}
+function updateTerrPage() {
+  const now = performance.now(), v = g("vehicle.state");
+  const inLand = !!v && (st.flt.pin || st.flt.auto) === "LAND";
+  const landed = !!V("flight.state.is_landed");
+  const active = inLand && !landed;
+  if (active && !tr.inLandWas) { tr.dismissed = false; }
+  if (!inLand && tr.inLandWas) tr.dir = "FWD";             // never leave REVERSE on by accident
+  tr.inLandWas = inLand;
+  if (active && tr.auto && !tr.dismissed && !tr.jumped && st.page.L !== "GND" && st.page.L !== "BIO") {
+    tr.prev = st.page.L; st.page.L = "GND"; tr.jumped = true;
+  }
+  tr.offSince = active ? 0 : (tr.offSince || now);
+  if (tr.jumped && !active && now - tr.offSince > TERR_BACK_MS) {
+    if (st.page.L === "GND") st.page.L = tr.prev;
+    tr.jumped = false;
+  }
+}
+
+// ===== automatic mode + NAV jump (thresholds from the recorded Connie flight) =====
+function updateBioPage() {
+  const loc = g("actor.state.locomotion") || "";
+  const onFoot = !!loc && !loc.endsWith("SEATED");
+  if (onFoot && !st.footWas && st.bioAuto && st.page.L !== "BIO") {
+    st.bioPrev = st.page.L; st.page.L = "BIO"; st.bioJumped = true;
+  }
+  if (!onFoot && st.footWas && st.bioJumped && st.page.L === "BIO") { st.page.L = st.bioPrev; }
+  if (!onFoot) st.bioJumped = false;
+  st.footWas = onFoot;
+}
+
+function updateModes() {
+  if (F) { updateBioPage(); updateTerrPage(); }
+  if (!F || !g("vehicle.state")) return;
+  const I = k => V("flight.instruments." + k);
+  const dens = +I("atmospheric_density") || 0, ra = radarAlt(), echo = radarEcho();
+  // SPACE needs no real radar contact. Uses the raw reading: a dropout still means ground is near (Daymar, 2026-12-07).
+  const raRaw = num(I("radar_altitude")), noGround = raRaw == null || raRaw > SPACE_RALT_M;
+  const gear = dep(V("flight.state.gear")) || "RETRACTED", landed = !!V("flight.state.is_landed");
+  let m = st.flt.auto;
+  const now = performance.now();
+  const spd0 = +I("speed") || 0;
+  if (m == null) {      // first frame (panel just opened / reloaded): decide fresh, no "stay put" rules
+    const hard0 = landed || gear !== "RETRACTED";
+    m = hard0 || (ra != null && ra < LAND_IN_M && spd0 < LAND_IN_SPD) ? "LAND"
+      : dens < SPACE_IN_DENS && noGround ? "SPACE" : "ATMO";
+    st.flt.auto = m;
+    if (m === "LAND" && !hard0) st.lowSince = now - LAND_IN_HOLD_MS;
+    return;
+  }
+  // LAND: gear not up or landed switches at once. Radar alone has to hold for a while, because the game's
+  // radar altitude can jump between true height and sea-level altitude from one frame to the next.
+  const spd = +I("speed") || 0;
+  const hard = landed || gear !== "RETRACTED";
+  const lowNow = ra != null && ra < LAND_IN_M && spd < LAND_IN_SPD;
+  st.lowSince = lowNow ? (st.lowSince || now) : 0;
+  const radarLow = lowNow && now - st.lowSince >= LAND_IN_HOLD_MS;
+  let landNow;
+  if (m === "LAND") {
+    // during a radar dropout height is unknown, so only speed can clear LAND
+    const clear = !hard && (echo ? spd > LAND_OUT_SPD : ra == null || ra > LAND_OUT_M || spd > LAND_OUT_SPD);
+    st.clearSince = clear ? (st.clearSince || now) : 0;
+    landNow = !(clear && now - st.clearSince >= LAND_OUT_HOLD_MS);
+  } else {
+    st.clearSince = 0;
+    landNow = hard || radarLow;
+  }
+  // SPACE: thin air and no radar reading (no altitude data near airless moons either - seen 2026-12-04)
+  const thinAir = m === "SPACE" ? dens <= SPACE_OUT_DENS : dens < SPACE_IN_DENS;   // hysteresis
+  m = landNow ? "LAND" : thinAir && noGround ? "SPACE" : "ATMO";
+  st.flt.auto = m;
+  updateNav(dens);
+}
+
+function updateNav(dens) {
+  // NAV page: only when in NAV mode AND high enough to actually use QT (thin enough air); hysteresis on the way back
+  const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
+  const nav = q && q !== "OFF" && q !== "UNSPECIFIED";
+  const thin = st.navAuto ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
+  const navReady = nav && thin;
+  if (navReady && st.page.R === "FLT" && !st.navWas) { st.page.R = "NAV"; st.navAuto = true; }
+  if (!navReady && st.navAuto && st.page.R === "NAV") { st.page.R = "FLT"; st.navAuto = false; }
+  st.navWas = navReady;
+}
+
+// ===== render =====
+function osbPlace(k) {
+  if (k <= 5) return ["top", `left:${along(k - 1)}px;top:${EDGE}px`];
+  if (k <= 10) return ["r", `top:${along(k - 6)}px`];
+  if (k <= 15) return ["bot", `left:${along(15 - k)}px;top:${S - EDGE}px`];
+  return ["l", `top:${along(20 - k)}px`];
+}
+const osbsOf = side => {
+  const page = st.page[side], map = OSB[page] || {}, o = [];
+  TABS[side].forEach((nm, i) => (o[i + 1] = nm && { label: nm, sel: page === nm, tab: nm }));
+  for (let k = 6; k <= 20; k++) o[k] = map[k] || null;
+  return o;
+};
+function drawSide(side) {
+  const el = document.getElementById(side), osbs = osbsOf(side);
+  let html = "";
+  for (let k = 1; k <= 20; k++) {
+    const o = osbs[k], [cls, sty] = osbPlace(k);
+    if (!o) { html += `<div class="osb ${cls} na" style="${sty}" data-k="${k}">—</div>`; continue; }
+    const lit = o.lit && o.lit(), sub = o.sub ? o.sub() : "";
+    const state = o.sel || (o.selFn && o.selFn()) ? "sel" : st.armed && st.armed === o.guarded ? "armed" : lit ? "on" : "";
+    html += `<div class="osb ${cls} ${state}" style="${sty}" data-k="${k}">${o.label}${sub ? `<small>${sub}</small>` : ""}</div>`;
+  }
+  const ov = st.page[side] === "BIO" ? overlayBio() : overlay();
+  const page = st.page[side];
+  const tt = toast[side] && performance.now() - toast[side].t < (toast[side].ok ? 900 : 2500) ? toast[side] : null;
+  html += `<div class="content">${annStrip(side)}${ov ? `<div class="overlay">${ov}</div>` : BODY[page]()}${
+    tt ? `<div class="toast ${tt.ok ? "good" : ""}">${tt.text}</div>` : ""}</div>`;
+  el.innerHTML = html;
+}
+function draw() {
+  drawSide("L"); drawSide("R");
+  document.getElementById("link").innerHTML = `link: ${link} · ${fps} fps<br>last presses:<br>${pressLog.join("<br>")}`;
+}
+
+// ===== input: OSB press (Cougar or mouse) =====
+const flashes = {};
+function press(side, k) {
+  const o = osbsOf(side)[k];
+  flashes[side + k] = performance.now();
+  if (!o) return;
+  if (o.tab) { st.page[side] = o.tab; if (side === "R") st.navAuto = false; if (side === "L") { st.bioJumped = false; tr.jumped = false; } return; }
+  if (o.fn) { o.fn(); return; }
+  if (o.guarded && st.armed !== o.guarded) {
+    st.armed = o.guarded; clearTimeout(press.t); press.t = setTimeout(() => (st.armed = null), 3000); return;
+  }
+  st.armed = null;
+  send(typeof o.action === "function" ? o.action() : o.action, side);
+}
+for (const side of ["L", "R"]) document.getElementById(side).addEventListener("click", e => {
+  const t = e.target.closest(".osb"); t && press(side, +t.dataset.k);
+});
+
+const prev = {}, held = { L: new Set(), R: new Set() };
+function pollPads() {
+  held.L.clear(); held.R.clear();
+  for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!p) continue;
+    const side = PID.L.test(p.id) ? "L" : PID.R.test(p.id) ? "R" : null;
+    if (!side) continue;
+    const was = prev[p.id] || [];
+    p.buttons.forEach((b, i) => {
+      if (i >= 20) return;
+      if (b.pressed) held[side].add(i + 1);
+      if (b.pressed && !was[i]) press(side, i + 1);
+    });
+    prev[p.id] = p.buttons.map(b => b.pressed);
+  }
+}
+setInterval(pollPads, 10);   // timer, so it keeps working while SC has focus
+
+function place() {
+  const dpr = devicePixelRatio || 1;
+  for (const s of ["L", "R"]) Object.assign(document.getElementById(s).style, {
+    left: POS[s][0] / dpr + "px", top: POS[s][1] / dpr + "px", transform: `scale(${1 / dpr})`,
+  });
+}
+addEventListener("resize", place);
+place(); connect();
+setInterval(() => {
+  updateModes();
+  draw();
+  const mark = (side, k) => { const el = document.querySelector(`#${side} .osb[data-k="${k}"]`); el && el.classList.add("hit"); };
+  for (const key in flashes) if (performance.now() - flashes[key] < 150) mark(key[0], key.slice(1));
+  for (const side of ["L", "R"]) held[side].forEach(k => mark(side, k));   // lit for as long as it's held
+}, 66);   // ~15 fps redraw, plenty for 14-20 Hz telemetry
+</script>
+</body>
+</html>

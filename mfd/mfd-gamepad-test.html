@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cougar MFD input test</title>
+<style>
+  :root { --fg: #63d6ff; --dim: #4b9ab8; --faint: #2c6378; --hot: #ffe14a; --bad: #ff5a4a; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--fg);
+    font-family: Bahnschrift, "Segoe UI", sans-serif; user-select: none; }
+  .mfd { position: fixed; width: 720px; height: 720px; transform-origin: 0 0; }
+  .osb { position: absolute; transform: translate(-50%, -50%); font-size: 18px; padding: 4px 8px;
+    border: 1.5px solid var(--faint); border-radius: 3px; color: var(--dim); white-space: nowrap; }
+  .osb.l { transform: translateY(-50%); left: 12px; }
+  .osb.r { transform: translateY(-50%); right: 12px; }
+  .osb.down { color: #000; background: var(--hot); border-color: var(--hot); }
+  .osb.seen { border-color: var(--fg); color: var(--fg); }
+  .mid { position: absolute; left: 120px; right: 120px; top: 95px; bottom: 100px; font-size: 15px; line-height: 1.4; }
+  .mid h1 { margin: 0 0 4px; font-size: 22px; font-weight: normal; }
+  .mid .id { color: var(--dim); font-size: 13px; word-break: break-all; }
+  .focus { margin: 8px 0; padding: 6px 8px; border: 1px solid var(--faint); }
+  .focus.no { border-color: var(--hot); color: var(--hot); }
+  .extra { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .extra span { font-size: 13px; padding: 2px 6px; border: 1px solid var(--faint); color: var(--dim); }
+  .extra span.down { background: var(--hot); color: #000; border-color: var(--hot); }
+  .log { font-family: Consolas, monospace; font-size: 13px; color: var(--dim); white-space: pre; }
+  .log b { color: var(--hot); font-weight: normal; }
+  .wait { color: var(--hot); font-size: 20px; margin-top: 30px; }
+</style>
+</head>
+<body>
+<div id="L" class="mfd"></div>
+<div id="R" class="mfd"></div>
+<script>
+// Calibrated windows (physical px on the 1920x720 Prechen)
+const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
+const POS = { L: [n("lx", 30), n("ly", 0)], R: [n("rx", 1170), n("ry", 0)] };
+const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
+const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
+
+// Which gamepad index shows in which window. S swaps.
+let assign = { L: null, R: null };
+let manualSwap = false;   // S overrides the product-ID pinning, for testing
+const seen = {};          // `${pad}:${btn}` -> true once pressed
+const prev = {};          // pad index -> array of pressed booleans
+const logs = { L: [], R: [] };
+
+function osbPlace(k) {    // assumes joystick button k (1-based) = OSB k, clockwise from top-left
+  if (k <= 5) return ["", `left:${along(k - 1)}px;top:${EDGE}px`];
+  if (k <= 10) return ["r", `top:${along(k - 6)}px`];
+  if (k <= 15) return ["", `left:${along(15 - k)}px;top:${S - EDGE}px`];
+  return ["l", `top:${along(20 - k)}px`];
+}
+
+function sideOf(padIndex) { return assign.L === padIndex ? "L" : assign.R === padIndex ? "R" : null; }
+
+function stamp() {
+  const t = new Date();
+  return t.toTimeString().slice(0, 8) + "." + String(t.getMilliseconds()).padStart(3, "0");
+}
+
+function poll() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()] : [];
+  for (const p of pads) {
+    if (!p) continue;
+    // Pin each unit by its USB product ID so the order Chrome lists them in doesn't matter:
+    // F16 MFD 1 (044f:b351) = left, F16 MFD 2 (044f:b352) = right. Unknown pads fill any free slot.
+    const pid = /b351/i.test(p.id) ? "L" : /b352/i.test(p.id) ? "R" : null;
+    if (pid && !manualSwap) {
+      if (assign[pid] !== p.index) {
+        const other = pid === "L" ? "R" : "L";
+        if (assign[other] === p.index) assign[other] = null;
+        assign[pid] = p.index;
+      }
+    } else if (!pid) {
+      if (assign.L === null && assign.R !== p.index) assign.L = p.index;
+      else if (assign.R === null && assign.L !== p.index) assign.R = p.index;
+    }
+    const was = prev[p.index] || [];
+    const now = p.buttons.map(b => b.pressed);
+    now.forEach((down, i) => {
+      if (down && !was[i]) {
+        seen[p.index + ":" + i] = true;
+        const side = sideOf(p.index);
+        const focused = document.hasFocus();
+        if (side) {
+          logs[side].unshift(`${stamp()}  btn ${String(i + 1).padStart(2)}  ${focused ? "focused" : "<b>NOT FOCUSED</b>"}`);
+          logs[side].length = Math.min(logs[side].length, 9);
+        }
+      }
+    });
+    prev[p.index] = now;
+  }
+  draw(pads);
+}
+
+function draw(pads) {
+  for (const side of ["L", "R"]) {
+    const el = document.getElementById(side), idx = assign[side];
+    const p = idx === null ? null : pads[idx];
+    let html = "";
+    for (let k = 1; k <= 20; k++) {
+      const [cls, sty] = osbPlace(k);
+      const down = p && p.buttons[k - 1] && p.buttons[k - 1].pressed;
+      const was = p && seen[p.index + ":" + (k - 1)];
+      html += `<div class="osb ${cls} ${down ? "down" : was ? "seen" : ""}" style="${sty}">${k}</div>`;
+    }
+    const focused = document.hasFocus();
+    html += `<div class="mid">`;
+    if (!p) {
+      html += `<h1>${side === "L" ? "LEFT" : "RIGHT"} MFD</h1>
+        <div class="wait">Press any button on this Cougar.</div>
+        <div class="id">The browser only reveals a controller after it gets its first press.<br>
+        If the wrong unit shows up in this window, press S to swap.</div>`;
+    } else {
+      const extra = p.buttons.slice(20).map((b, i) =>
+        `<span class="${b.pressed ? "down" : seen[p.index + ":" + (i + 20)] ? "seen" : ""}">btn ${i + 21}</span>`).join("");
+      html += `<h1>${side === "L" ? "LEFT" : "RIGHT"} MFD · pad ${p.index}</h1>
+        <div class="id">${p.id} · ${p.buttons.length} buttons · ${p.axes.length} axes · mapping "${p.mapping || "none"}"</div>
+        <div class="focus ${focused ? "" : "no"}">${focused ? "Page has focus" :
+          "Page is NOT focused. If buttons still light up now, background input works."}</div>
+        <div>Rockers and extras (21+):</div><div class="extra">${extra || "<span>none reported</span>"}</div>
+        <div class="log">${logs[side].join("\n") || "no presses yet"}</div>`;
+    }
+    html += `</div>`;
+    el.innerHTML = html;
+  }
+}
+
+addEventListener("keydown", e => {
+  if (e.key === "s" || e.key === "S") { manualSwap = !manualSwap; [assign.L, assign.R] = [assign.R, assign.L]; draw([...navigator.getGamepads()]); }
+});
+addEventListener("gamepadconnected", e => console.log("connected", e.gamepad.index, e.gamepad.id));
+addEventListener("gamepaddisconnected", e => {
+  for (const s of ["L", "R"]) if (assign[s] === e.gamepad.index) assign[s] = null;
+});
+
+function place() {
+  const dpr = devicePixelRatio || 1;
+  for (const s of ["L", "R"]) Object.assign(document.getElementById(s).style, {
+    left: POS[s][0] / dpr + "px", top: POS[s][1] / dpr + "px", transform: `scale(${1 / dpr})`,
+  });
+}
+addEventListener("resize", place);
+place();
+setInterval(poll, 10);   // timer rather than requestAnimationFrame, so it keeps polling when unfocused
+poll();
+</script>
+</body>
+</html>

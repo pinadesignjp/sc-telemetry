@@ -239,6 +239,7 @@ The code is **MIT** licensed — see [LICENSE](LICENSE). Not covered by it (deta
 `bridge/proto/` (SpartanWolf723's work, see Credits), the photo `docs/images/deck.jpg` (© pinadesign, all
 rights reserved — the other screenshots are CC BY 4.0) and the pinadesign name. Bundled third-party software
 keeps its own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the full texts in the release zip.
+Voice clips are not covered by the MIT licence; see NOTICE.md.
 
 ## Known limits (LIVE 4.x)
 

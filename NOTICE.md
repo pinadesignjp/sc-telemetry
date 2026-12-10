@@ -25,3 +25,12 @@ The code in this repository is MIT licensed (see [LICENSE](LICENSE)). These part
 
 - Star Citizen is a trademark of Cloud Imperium Games; Stream Deck is a
   trademark of Elgato. This project is not affiliated with either.
+
+## Audio assets
+
+The MIT License covers the source code only. It does not cover the voice clips
+(`*.wav` callouts and warnings).
+
+The voice clips were generated with ElevenLabs text-to-speech (elevenlabs.io).
+They may be used and redistributed as part of this software. They may not be
+extracted for use elsewhere, sold, or redistributed separately.
