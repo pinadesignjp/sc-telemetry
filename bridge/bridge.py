@@ -62,6 +62,7 @@ stats = {"frames": 0, "since": time.time(), "total": 0}
 hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
        "recording": None, "error": None}
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
+origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
 
 
 def _count():
@@ -118,15 +119,37 @@ async def broadcast(message):
     await deck.update(message)              # Stream Decks get rendered key faces, not frames
 
 
+def origin_of(ws):
+    """The Origin header the client sent (None = no header, as native programs send).
+
+    Browsers always send one; any web page can open a websocket to 127.0.0.1, so this is
+    what a future allow-list will check. websockets 13+ keeps it in ws.request, older in
+    ws.request_headers."""
+    req = getattr(ws, "request", None)
+    headers = getattr(req, "headers", None) or getattr(ws, "request_headers", None)
+    try:
+        return headers.get("Origin") if headers is not None else None
+    except Exception:
+        return "?"
+
+
+def log_origin(ws, kind):
+    """Log the client's Origin once, with what it turned out to be."""
+    if ws in origins:
+        log(f"{kind} origin: {origins.pop(ws)!r}")
+
+
 async def announce_page(ws):
     """Log an MFD page once it's clearly one: Stream Deck plugins and settings panels say hello first."""
     await asyncio.sleep(1.0)
     if ws in clients:
         log(f"page connected ({len(clients)} open)")
+        log_origin(ws, "page")
 
 
 async def page_handler(ws, *_):
     clients.add(ws)
+    origins[ws] = origin_of(ws)
     asyncio.ensure_future(announce_page(ws))
     try:
         await ws.send(json.dumps(latest))
@@ -134,6 +157,7 @@ async def page_handler(ws, *_):
     except Exception:
         pass                                   # page closed/reloaded abruptly: nothing to report
     finally:
+        origins.pop(ws, None)
         if deck.is_deck(ws):
             deck.remove(ws)
         elif ws in panels:
@@ -151,10 +175,12 @@ async def page_messages(ws):
             continue
         if msg.get("hello") == "streamdeck":             # a Stream Deck plugin, not an MFD page
             clients.discard(ws)
+            log_origin(ws, "stream deck plugin")
             await deck.hello(ws, msg)
         elif "catalog" in msg:                           # the Stream Deck settings panel asking what exists
             clients.discard(ws)                          # (it doesn't want telemetry frames)
             panels.add(ws)
+            log_origin(ws, "settings panel")
             await deck.catalog(ws)
         else:
             try:
