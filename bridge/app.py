@@ -1,7 +1,7 @@
 """SC Telemetry - the desktop app.
 
-One window instead of the .bat files: START / STOP / RECORD / DEMO, status lights, the Stream Deck
-module, the last few log lines and Settings. The bridge runs inside the app (see hub.py); the
+One window instead of the .bat files: START / STOP / RECORD / DEMO, status lights, the modules (Stream
+Deck, cockpit panel), the last few log lines and Settings. The bridge runs inside the app (see hub.py); the
 full log goes to app.log in the data folder (%APPDATA%\\SC Telemetry).
 
     py app.py                 open the app
@@ -18,9 +18,11 @@ import threading
 import time
 import webbrowser
 import tkinter as tk
+import urllib.request
 from tkinter import filedialog, font as tkfont
 
 import bridge
+import cockpit
 import hub as hubmod
 import keys
 import winsys
@@ -38,7 +40,11 @@ BG, PANEL, LINE = "#07090a", "#111614", "#1f2824"
 TEXT, LABEL, DIM, OFF = "#e6efe8", "#9fb8a4", "#6a7c6f", "#3a463c"
 GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
 
-DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False}
+DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False,
+                    # cockpit panel: display (Windows device name + size as a fallback), open with START / DEMO,
+                    # read the Cougar MFD buttons
+                    "panel_display": "", "panel_size": None, "panel_autostart": False, "panel_cougars": True}
+PORT = 8765                                   # the bridge's default port (the app doesn't change it)
 LOG_LINES = 8
 
 
@@ -124,6 +130,9 @@ class App:
         self.lines = queue.Queue()
         self.hub = hubmod.Hub()
         self.busy = False                     # a stop/start is happening on a helper thread
+        self.panel = cockpit.Panel(log=self._log_line)
+        self.panel_note = ""                  # why the panel couldn't open, shown in its row
+        self.panel_waiting = False            # waiting for the bridge to serve the page
         bridge.log_sinks.append(self._on_log)
 
         fam = pick_font(root)
@@ -208,6 +217,20 @@ class App:
         if not self.plugin_file:
             self.b_plugin.configure(state="disabled")
 
+        panel_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        panel_row.pack(fill="x", pady=(6, 0))
+        self.panel_light = Light(panel_row)
+        self.panel_light.pack(side="left", padx=(10, 8), pady=10)
+        text = tk.Frame(panel_row, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(text, text="Cockpit panel", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        self.panel_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
+                                    wraplength=300)
+        self.panel_state.pack(anchor="w")
+        self.b_panel = flat_button(panel_row, "Open", self.toggle_panel, self.f_small, width=6)
+        self.b_panel.pack(side="right", padx=(4, 10))
+        flat_button(panel_row, "Setup", lambda: PanelSetup(self), self.f_small).pack(side="right", padx=(4, 0))
+
         # last log lines
         logf = self._section("LOG")
         self.log = tk.Text(logf, height=LOG_LINES, font=self.f_mono, fg=LABEL, bg=PANEL, relief="flat",
@@ -282,14 +305,63 @@ class App:
         if self.hub.running and bridge.hub["mode"] == "game":
             return
         self._restart(self._argv())
+        self._panel_with_start()
 
     def start_demo(self):
         if self.hub.running and bridge.hub["mode"] == "demo":
             return
         self._restart(self._argv(demo=True))
+        self._panel_with_start()
 
     def stop(self):
+        self.panel.close()
         self._restart(None)
+
+    # ---------------------------------------------------------------- cockpit panel
+    def _panel_with_start(self):
+        if self.store.settings.get("panel_autostart") and not self.panel.open:
+            self.open_panel()
+
+    def toggle_panel(self):
+        if self.panel.open:
+            self.panel.close()
+        else:
+            self.open_panel()
+
+    def open_panel(self):
+        """Open the panel once the bridge serves the page (it may still be starting)."""
+        if self.panel_waiting or self.panel.open:
+            return
+        s = self.store.settings
+        display, note = cockpit.find_display(cockpit.list_displays(), s.get("panel_display"), s.get("panel_size"))
+        self.panel_note = note or ""
+        if note:
+            self._log_line(f"cockpit panel: {note}")
+        if display is None:
+            return
+        url = cockpit.panel_url(PORT, s.get("panel_cougars", True))
+        self.panel_waiting = True
+
+        def work():
+            try:
+                for _ in range(40):                       # up to ~20 s: START may still be connecting
+                    try:
+                        with urllib.request.urlopen(url, timeout=1) as r:
+                            if r.status == 200:
+                                break
+                    except OSError:
+                        pass
+                    time.sleep(0.5)
+                else:
+                    self.panel_note = "the bridge isn't serving the page - START or DEMO first"
+                    return
+                err = self.panel.show(url, display)
+                self.panel_note = err or ""
+                if err:
+                    self._log_line(f"cockpit panel: {err}")
+            finally:
+                self.panel_waiting = False
+        threading.Thread(target=work, daemon=True).start()
 
     def record(self):
         if self.hub.running and bridge.hub["mode"] == "game":
@@ -313,6 +385,7 @@ class App:
 
     def quit(self):
         self.root.withdraw()                       # looks closed at once; the bridge needs a moment
+        self.panel.close()
         self.hub.stop()
         self.root.destroy()
 
@@ -364,6 +437,21 @@ class App:
         else:
             self.deck_light.set(OFF)
             self.deck_state.configure(text="press START or DEMO")
+
+        s = self.store.settings
+        if self.panel.open:
+            self.panel_light.set(GREEN)
+            self.panel_state.configure(text="open" + (f" - {self.panel_note}" if self.panel_note else ""))
+        elif self.panel_waiting:
+            self.panel_light.set(AMBER)
+            self.panel_state.configure(text="opening (waiting for the bridge)...")
+        else:
+            self.panel_light.set(AMBER if self.panel_note else OFF)
+            self.panel_state.configure(text=self.panel_note or (
+                "no display chosen - click Setup" if not s.get("panel_display")
+                else "closed" + (" - opens with START / DEMO" if s.get("panel_autostart") else "")))
+        self.b_panel.configure(text="Close" if self.panel.open else "Open",
+                               state="disabled" if self.panel_waiting else "normal")
         self.root.after(250, self._tick)
 
     def _hint(self, running, h):
@@ -385,6 +473,75 @@ class App:
         if h["game"] == "connected":
             return "Connected - data starts once you've spawned in."
         return "Live. Keep this window open (or minimised) while you play."
+
+
+class PanelSetup:
+    """Pick the panel's display (with an Identify flash on every screen) and how it opens."""
+
+    def __init__(self, app):
+        self.app = app
+        s = app.store.settings
+        w = self.w = tk.Toplevel(app.root, bg=BG)
+        w.title(f"{APP_NAME} - Cockpit panel")
+        w.transient(app.root)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+        self.displays = cockpit.list_displays()
+
+        tk.Label(w, text="DISPLAY FOR THE PANEL", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        self.choice = tk.StringVar(value=s.get("panel_display") or "")
+        if not self.displays:
+            tk.Label(w, text="(the display list needs Windows)", font=f, fg=DIM, bg=BG).pack(anchor="w", padx=14)
+        for d in self.displays:
+            tk.Radiobutton(w, text=cockpit.describe(d), value=d["id"], variable=self.choice, font=f, fg=TEXT, bg=BG,
+                           highlightthickness=0, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT
+                           ).pack(anchor="w", padx=10)
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=(6, 0))
+        flat_button(row, "Identify", self.identify, fs).pack(side="left")
+        tk.Label(row, text="shows each display's number on it for 3 s", font=fs, fg=DIM, bg=BG).pack(side="left", padx=8)
+
+        tk.Label(w, text="OPENING", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        self.autostart = tk.BooleanVar(value=bool(s.get("panel_autostart")))
+        self.cougars = tk.BooleanVar(value=bool(s.get("panel_cougars", True)))
+        for text, var in (("Open the panel with START / DEMO (closes with STOP)", self.autostart),
+                          ("This panel reads the Cougar MFD buttons", self.cougars)):
+            tk.Checkbutton(w, text=text, variable=var, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
+                           activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
+
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+
+    def identify(self):
+        for d in self.displays:
+            t = tk.Toplevel(self.app.root, bg=PANEL)
+            t.overrideredirect(True)
+            t.attributes("-topmost", True)
+            size = 220
+            t.geometry(f"{size}x{size}+{d['x'] + (d['w'] - size) // 2}+{d['y'] + (d['h'] - size) // 2}")
+            tk.Label(t, text=str(d["n"]), font=(self.app.f_title.actual("family"), 96, "bold"), fg=GREEN, bg=PANEL
+                     ).pack(expand=True, fill="both")
+            t.after(3000, t.destroy)
+
+    def save(self):
+        s = self.app.store.settings
+        chosen = next((d for d in self.displays if d["id"] == self.choice.get()), None)
+        moved = chosen is not None and chosen["id"] != s.get("panel_display")
+        if chosen is not None:
+            s.update(panel_display=chosen["id"], panel_size=[chosen["w"], chosen["h"]])
+        cougars_changed = bool(self.cougars.get()) != bool(s.get("panel_cougars", True))
+        s.update(panel_autostart=bool(self.autostart.get()), panel_cougars=bool(self.cougars.get()))
+        try:
+            self.app.store.save()
+        except OSError as e:
+            self.app._log_line(f"couldn't save settings: {e}")
+        self.app.panel_note = ""
+        if self.app.panel.open and (moved or cougars_changed):     # reopen where / how it now should be
+            self.app.panel.close()
+            self.app.open_panel()
+        self.w.destroy()
 
 
 class Settings:
