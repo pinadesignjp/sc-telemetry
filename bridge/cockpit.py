@@ -5,6 +5,10 @@ of its own: a separate browser profile (so its flags apply even with your normal
 fullscreen on the chosen display, timers kept running while the game has focus (Cougar polling), sound
 allowed without a click. Same flags the start-cockpit.ps1 launcher used.
 
+Chrome hands a new window to an already running instance of the same profile and the started process exits at
+once, so the panel is followed by its profile name in the process command line (as the launcher scripts did),
+not by the process the app started.
+
 Displays are remembered by Windows' device name (\\\\.\\DISPLAY3). That name can change when a cable moves to
 another port or after some driver updates; if the saved one is gone, find_display() falls back to a display of
 the saved size and says so, and to nothing rather than a wrong guess.
@@ -86,9 +90,48 @@ def panel_url(port, cougars=True):
     return f"http://127.0.0.1:{port}/mfd/" + ("?cougars=1" if cougars else "")
 
 
+def profile_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), PROFILE_NAME)
+
+
+def panel_pids():
+    """Main browser processes running the panel profile (Windows; helpers with --type= are left out)."""
+    if not IS_WINDOWS:
+        return []
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'chrome.exe','msedge.exe' -and "
+          f"$_.CommandLine -like '*{PROFILE_NAME}*' -and $_.CommandLine -notlike '*--type=*' }} | "
+          "ForEach-Object { $_.ProcessId }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+
+
+def pid_alive(pid):
+    if not pid:
+        return False
+    if not IS_WINDOWS:
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x1000, False, pid)                  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    try:
+        return bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+    finally:
+        k.CloseHandle(h)
+
+
 def browser_args(browser, url, display):
-    profile = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), PROFILE_NAME)
-    return [browser, f"--user-data-dir={profile}", f"--app={url}",
+    return [browser, f"--user-data-dir={profile_dir()}", f"--app={url}",
             f"--window-position={display['x']},{display['y']}", f"--window-size={display['w']},{display['h']}",
             "--kiosk", "--no-first-run", "--no-default-browser-check",
             "--disable-background-timer-throttling",          # keep polling the Cougars while SC has focus
@@ -101,11 +144,11 @@ class Panel:
 
     def __init__(self, log=print):
         self.log = log
-        self.proc = None
+        self.pid = None                   # the browser process that shows the panel (not always the one started)
 
     @property
     def open(self):
-        return self.proc is not None and self.proc.poll() is None
+        return pid_alive(self.pid)
 
     def show(self, url, display):
         """Open the panel. Returns an error text, or None."""
@@ -115,24 +158,33 @@ class Panel:
         if not browser:
             return "Chrome / Edge not found"
         try:
-            self.proc = subprocess.Popen(browser_args(browser, url, display))
+            proc = subprocess.Popen(browser_args(browser, url, display))
         except OSError as e:
             return f"couldn't start the browser: {e}"
+        try:                                                 # still running after 3 s = it's the panel itself
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            self.pid = proc.pid
+        else:                                                # handed over to a running instance: find that one
+            pids = panel_pids()
+            self.pid = pids[0] if pids else None
+            if not self.pid:
+                return "the browser closed again straight away"
         self.log(f"cockpit panel opened on display {describe(display)} ({url})")
         return None
 
     def close(self):
-        if not self.open:
-            self.proc = None
-            return
-        pid = self.proc.pid
-        if IS_WINDOWS:                                       # the browser's helper processes go with it
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-        else:
-            self.proc.terminate()
-        try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            pass
-        self.proc = None
-        self.log("cockpit panel closed")
+        """Close the panel: our process and any other browser running the panel profile (as stop-cockpit did)."""
+        pids = {p for p in [self.pid] + panel_pids() if pid_alive(p)}
+        for pid in pids:
+            if IS_WINDOWS:                                   # the browser's helper processes go with it
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                try:
+                    os.kill(pid, 15)
+                except OSError:
+                    pass
+        self.pid = None
+        if pids:
+            self.log("cockpit panel closed")

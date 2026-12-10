@@ -314,7 +314,7 @@ class App:
         self._panel_with_start()
 
     def stop(self):
-        self.panel.close()
+        threading.Thread(target=self.panel.close, daemon=True).start()   # finding the browser takes a moment
         self._restart(None)
 
     # ---------------------------------------------------------------- cockpit panel
