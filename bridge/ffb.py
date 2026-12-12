@@ -4,8 +4,12 @@ The same rules as the ffb-runner.ps1 launcher script:
   - wait until the game's telemetry is up (here: the bridge says it's connected), then start the script;
   - when the script ends after a session, wait for the next one; when it ends within FAST_EXIT_S (MOZA Cockpit
     not running, a setup problem), say so and try again after RETRY_S;
-  - the script is NEVER killed: stopping only means "start no new ones". A running script ends by itself when the
-    game closes and releases the stick cleanly (killing it would skip the MOZA cleanup).
+  - stop_mode "leave" (default, gear_ffb.py): the script is NEVER killed: stopping only means "start no new ones". A
+    running script ends by itself when the game closes and releases the stick cleanly (killing it would skip the
+    MOZA cleanup).
+  - stop_mode "end" (scripts that never exit on their own, e.g. SC-FFB's bridge.py, which keeps waiting for the
+    next game): the runner ends the script on STOP / quit, and when the game has been gone for GAME_GONE_S. SC-FFB
+    sends every force with a 600 ms lifetime, so the stick is released within 0.6 s even when it is killed.
 The script's output goes to a log file (not a pipe), so it can keep writing after the app has quit; new lines are
 passed on to the app's log while the runner watches. The script talks to the game directly; the MOZA DLL is never
 loaded into the app.
@@ -20,21 +24,55 @@ IS_WINDOWS = sys.platform == "win32"
 FAST_EXIT_S = 10      # ended sooner than this = a problem, not a finished session
 RETRY_S = 30          # wait before trying again after a fast exit
 NEXT_S = 5            # pause after a normal end before waiting for the next session
+GAME_GONE_S = 20      # stop_mode "end": game gone this long = session over, end the script
+PYTHONS = ("python.exe", "py.exe", "pythonw.exe")
 
 
-def other_ffb_pids(script):
-    """Python processes running this script that the runner didn't start (Windows; [] elsewhere)."""
+def _processes():
+    """[(pid, parent pid, name, command line)] for every process (Windows; [] elsewhere)."""
     if not IS_WINDOWS:
         return []
-    name = os.path.basename(script).replace("'", "")
-    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'python.exe','py.exe','pythonw.exe' -and "
-          f"$_.CommandLine -like '*{name}*' }} | ForEach-Object {{ $_.ProcessId }}")
+    ps = ("Get-CimInstance Win32_Process | ForEach-Object { "
+          "\"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$($_.CommandLine)\" }")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                            text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return []
-    return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+    out = []
+    for line in r.stdout.splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            out.append((int(parts[0]), int(parts[1]), parts[2], parts[3]))
+    return out
+
+
+def other_ffb_pids(script):
+    """Python processes running this script that the runner didn't start (Windows; [] elsewhere).
+    The app's own process tree is skipped: the hub's own bridge may be a 'bridge.py' too (SC-FFB's main script has
+    the same name), and must never count as 'already running outside the app'."""
+    procs = _processes()
+    name = os.path.basename(script).lower()
+    children = {}
+    for pid, ppid, _, _ in procs:
+        children.setdefault(ppid, []).append(pid)
+    mine, todo = set(), [os.getpid()]
+    while todo:                                           # this app and everything it started
+        pid = todo.pop()
+        if pid not in mine:
+            mine.add(pid)
+            todo += children.get(pid, [])
+    return [pid for pid, _, exe, cmd in procs
+            if exe.lower() in PYTHONS and name in cmd.lower() and pid not in mine]
+
+
+def end_process_tree(pid):
+    """Hard-stop a script and its children (a venv python.exe starts the real interpreter as a child)."""
+    if IS_WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        os.kill(pid, 15)
 
 
 class FfbRunner:
@@ -47,6 +85,7 @@ class FfbRunner:
         self.proc = None
         self._stop = threading.Event()
         self._thread = None
+        self.stop_mode = "leave"
 
     @property
     def active(self):
@@ -68,6 +107,7 @@ class FfbRunner:
         if not os.path.isfile(path):
             self.state, self.note = "error", f"can't find {cfg['script']} in {cfg['dir']} - see Setup"
             return self.note
+        self.stop_mode = cfg.get("stop_mode") or "leave"
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(dict(cfg),), name="ffb", daemon=True)
         self._thread.start()
@@ -78,11 +118,20 @@ class FfbRunner:
         if self._thread is None:
             return
         self._stop.set()
-        if self.script_running:
+        if self.script_running and self.stop_mode == "end":
+            self._end_script("stopped")
+        elif self.script_running:
             self.note = "script still running - it ends with the game session"
             self.log("ffb: runner stopped; the script is left running so it can release the stick cleanly")
         else:
             self.state, self.note = "off", ""
+
+    def _end_script(self, why):
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            self.log(f"ffb: {why} - ending the script (PID {proc.pid}); its forces fade within 0.6 s")
+            end_process_tree(proc.pid)
+        self.state, self.note = "off", ""
 
     # ---------------------------------------------------------------- the loop
     def _wait(self, seconds):
@@ -147,11 +196,19 @@ class FfbRunner:
         self.log(f"ffb: game is up - started {cfg['script']} (PID {self.proc.pid})")
         started = time.monotonic()
         pos = start_at
+        gone_since = None
         while True:
             done = self.proc.poll() is not None
             pos = self._forward(pos)
             if done:
                 break
+            if self.stop_mode == "end":                      # a script that never exits by itself
+                if self.game_up():
+                    gone_since = None
+                elif gone_since is None:
+                    gone_since = time.monotonic()
+                elif time.monotonic() - gone_since >= GAME_GONE_S:
+                    self._end_script(f"game gone for {GAME_GONE_S} s")
             time.sleep(0.5)
         if out:
             out.close()

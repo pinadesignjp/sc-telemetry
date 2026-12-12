@@ -54,8 +54,10 @@ DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart
                     # read the Cougar MFD buttons
                     "panel_display": "", "panel_size": None, "panel_autostart": False, "panel_cougars": True,
                     # force feedback script (empty folder = the starcitizen-moza-ffb folder next to this one)
+                    # ffb_stop_mode: "leave" = a running script finishes its session by itself (gear_ffb.py);
+                    # "end" = STOP / quit / game gone ends it (scripts that never exit on their own, e.g. SC-FFB)
                     "ffb_dir": "", "ffb_script": "gear_ffb.py", "ffb_args": "", "ffb_python": "py",
-                    "ffb_autostart": False}
+                    "ffb_autostart": False, "ffb_stop_mode": "leave"}
 PORT = 8765                                   # the bridge's default port (the app doesn't change it)
 LOG_LINES = 8
 
@@ -368,7 +370,7 @@ class App:
 
     def stop(self):
         threading.Thread(target=self.panel.close, daemon=True).start()   # finding the browser takes a moment
-        self.ffb.stop()                                                  # a running script finishes by itself
+        self.ffb.stop()                                    # "leave": the script finishes by itself; "end": ended now
         self._restart(None)
 
     # ---------------------------------------------------------------- voice
@@ -390,7 +392,7 @@ class App:
         s = self.store.settings
         return {"dir": s.get("ffb_dir") or os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb"),
                 "script": s.get("ffb_script") or "gear_ffb.py", "args": s.get("ffb_args") or "",
-                "python": s.get("ffb_python") or "py"}
+                "python": s.get("ffb_python") or "py", "stop_mode": s.get("ffb_stop_mode") or "leave"}
 
     def start_ffb(self):
         err = self.ffb.start(self.ffb_config())
@@ -471,7 +473,7 @@ class App:
 
     def quit(self):
         self.root.withdraw()                       # looks closed at once; the bridge needs a moment
-        self.ffb.stop()                            # a running FFB script is left to finish its session
+        self.ffb.stop()                            # "leave": left to finish its session; "end": ended now
         self.panel.close()
         self.hub.stop()
         self.root.destroy()
@@ -702,14 +704,18 @@ class FfbSetup:
         self.script = entry("SCRIPT", cfg["script"])
         self.args = entry("EXTRA ARGUMENTS (optional)", cfg["args"])
         self.python = entry("PYTHON COMMAND", cfg["python"])
-        tk.Label(w, text="The script runs with the game: started when the game is connected, again for every session,\n"
-                         "never stopped mid-session (it releases the stick itself when the game closes). Not in DEMO.\n"
-                         "MOZA Cockpit must be running for the base to produce force.",
+        tk.Label(w, text="The script runs with the game: started when the game is connected, again for every session.\n"
+                         "Not in DEMO. MOZA Cockpit must be running for the base to produce force.\n"
+                         "gear_ffb.py ends by itself when the game closes, so it is never stopped mid-session.\n"
+                         "SC-FFB's bridge.py keeps waiting for the next game instead: tick \"End the script\" for it.",
                  font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14, pady=(10, 0))
         self.autostart = tk.BooleanVar(value=bool(s.get("ffb_autostart")))
-        tk.Checkbutton(w, text="Start force feedback with START", variable=self.autostart, font=f, fg=TEXT, bg=BG,
-                       selectcolor=PANEL, highlightthickness=0, activebackground=BG, activeforeground=TEXT
-                       ).pack(anchor="w", padx=10, pady=(8, 0))
+        self.end_it = tk.BooleanVar(value=s.get("ffb_stop_mode") == "end")
+        for i, (text, var) in enumerate((
+                ("Start force feedback with START", self.autostart),
+                ("End the script on STOP / quit and when the game closes (needed for SC-FFB)", self.end_it))):
+            tk.Checkbutton(w, text=text, variable=var, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
+                           activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10, pady=(8 if i == 0 else 0, 0))
         row = tk.Frame(w, bg=BG)
         row.pack(fill="x", padx=14, pady=14)
         self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG)
@@ -731,12 +737,14 @@ class FfbSetup:
         default_dir = os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb")
         s.update(ffb_dir="" if os.path.normcase(d) == os.path.normcase(default_dir) else d, ffb_script=script,
                  ffb_args=self.args.get().strip(), ffb_python=self.python.get().strip() or "py",
-                 ffb_autostart=bool(self.autostart.get()))
+                 ffb_autostart=bool(self.autostart.get()), ffb_stop_mode="end" if self.end_it.get() else "leave")
         try:
             self.app.store.save()
         except OSError as e:
             self.note.configure(text=f"couldn't save: {e}", fg=RED)
             return
+        if not self.app.ffb.script_running:             # a running script keeps the mode it was started with
+            self.app.ffb.stop_mode = s["ffb_stop_mode"]
         if self.app.ffb.state == "error":
             self.app.ffb.state, self.app.ffb.note = "off", ""
         self.w.destroy()
