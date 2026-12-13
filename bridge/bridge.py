@@ -331,10 +331,13 @@ def serve_page(connection, request):
     """Plain http requests on the websocket port: serve the MFD panel from ../mfd.
 
     Websocket upgrades pass through untouched (return None). Only files inside the mfd folder are
-    served; anything else is 404. /mfd/ is the live panel; / and /mfd redirect there."""
+    served; anything else is 404. /mfd/ is the live panel; / and /mfd redirect there. /mfd/layout.json is the
+    cockpit layout (serve_layout)."""
     if "websocket" in request.headers.get("Upgrade", "").lower():
         return None
-    path = request.path.split("?", 1)[0].split("#", 1)[0]
+    path, _, query = request.path.split("#", 1)[0].partition("?")
+    if path == "/mfd/layout.json":                       # the cockpit layout (not a file in the mfd folder)
+        return serve_layout(query)
     if path in ("/", "/mfd"):
         return _http(302, "Found", extra=[("Location", "/mfd/")])
     if not path.startswith("/mfd/"):
@@ -350,6 +353,60 @@ def serve_page(connection, request):
     except OSError:
         return _http(404, "Not Found", b"not found\n")
     return _http(200, "OK", body, CONTENT_TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"))
+
+
+# ===== cockpit layout: which MFD screens each panel window shows =====
+# A window is one kiosk browser window on one display; it holds one or more square MFD screens. The page opens as
+# /mfd/?window=<id> and fetches /mfd/layout.json?window=<id>. Positions are physical pixels of the display; a screen
+# without x / y / size is fitted to the window. "info": true shows the link / last-presses box (in the bezel gap here).
+LAYOUT_FILE = "cockpit-layout.json"      # in the app's data folder; missing = DEFAULT_LAYOUT
+DEFAULT_LAYOUT = {"windows": [
+    {"id": "cockpit", "name": "Two MFDs on a 1920x720 display (Cougars)", "info": True, "screens": [
+        {"id": "L", "set": "systems", "home": "PWR", "x": 30, "y": 0, "size": 720, "device": "b351"},
+        {"id": "R", "set": "flight", "home": "FLT", "x": 1170, "y": 0, "size": 720, "device": "b352"}]}]}
+layout_logged = {"err": None}             # last layout file problem logged (so a page reloading can't flood the log)
+
+
+def layout_path():
+    try:
+        return os.path.join(winsys.data_dir(), LAYOUT_FILE)
+    except OSError:
+        return None
+
+
+def load_layout():
+    """The cockpit layout: the file if it's there and readable, else the built-in default. (layout, problem)."""
+    path = layout_path()
+    if not path or not os.path.isfile(path):
+        return DEFAULT_LAYOUT, None
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict) or not isinstance(d.get("windows"), list):
+            raise ValueError('needs {"windows": [...]}')
+        return d, None
+    except (OSError, ValueError) as e:
+        return DEFAULT_LAYOUT, f"{LAYOUT_FILE} not usable ({e}) - using the default layout"
+
+
+def serve_layout(query):
+    """GET /mfd/layout.json?window=<id>: that window, or every window without ?window."""
+    from urllib.parse import parse_qs
+    layout, problem = load_layout()
+    if problem and problem != layout_logged["err"]:
+        log(problem)
+    layout_logged["err"] = problem
+    wid = (parse_qs(query).get("window") or [None])[0]
+    if wid is None:
+        body = {"windows": layout["windows"], "problem": problem}
+    else:
+        win = next((w for w in layout["windows"] if isinstance(w, dict) and w.get("id") == wid), None)
+        if win is None:
+            known = ", ".join(str(w.get("id")) for w in layout["windows"] if isinstance(w, dict))
+            body = {"error": f'no window "{wid}" in the cockpit layout (there is: {known or "none"})', "problem": problem}
+            return _http(404, "Not Found", json.dumps(body).encode(), CONTENT_TYPES[".json"])
+        body = {"window": win, "problem": problem}
+    return _http(200, "OK", json.dumps(body).encode(), CONTENT_TYPES[".json"])
 
 
 def origin_allowed(origin):

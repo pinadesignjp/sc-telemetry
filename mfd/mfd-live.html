@@ -163,19 +163,76 @@
 </style>
 </head>
 <body>
-<div id="L" class="mfd"></div>
-<div id="R" class="mfd"></div>
+<div id="screens"></div>
 <div id="link"></div>
 <script>
-// ===== layout (calibrated, physical px on the 1920x720 Prechen) =====
+// ===== layout =====
+// A SCREEN is one square MFD: a page set, a home page, where it sits (physical px of the display, so Windows
+// scaling doesn't move it) and which button unit drives it. Every screen is drawn on a 720x720 canvas and scaled.
+//   ?window=cockpit     the screens of that window in the hub's cockpit layout (/mfd/layout.json)
+//   default:            two screens on the 1920x720 Prechen behind the Cougars (?lx ?ly ?rx ?ry ?s still work)
+//   ?screens=flight     one screen, fitted to the window (largest centred square); systems,flight = two side by side
+//   ?debug=1            show the link / last-presses box (always on in the default layout, where it sits in the bezel gap)
 const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
-const POS = { L: [n("lx", 30), n("ly", 0)], R: [n("rx", 1170), n("ry", 0)] };
+const SETS = {   // page buttons (top row, OSB 1-5) and annunciator strip per set
+  systems: { tabs: ["PWR", "WPN", "ALRT", "BIO", "GND"], ann: "sys", device: "b351" },
+  flight:  { tabs: ["FLT", "IFCS", "NAV", null, null],   ann: "flt", device: "b352" },
+};
+let layoutNote = "";      // why the hub's layout couldn't be used (shown in the link box)
+let winInfo = false;      // the hub window asks for the link box ("info": true)
+function hubWindow(id) {  // synchronous on purpose: the screens must be known before anything is drawn
+  const x = new XMLHttpRequest();
+  try {
+    x.open("GET", "layout.json?window=" + encodeURIComponent(id), false);
+    x.send();
+    const d = JSON.parse(x.responseText || "{}");
+    if (d.problem) layoutNote = d.problem;
+    if (x.status !== 200 || !d.window) { layoutNote = d.error || `layout: HTTP ${x.status}`; return null; }
+    return d.window;
+  } catch (e) {
+    layoutNote = "layout: hub not reachable (" + (e && e.message || e) + ")";
+    return null;
+  }
+}
+function fromHub(win) {   // screens without x / y / size are fitted to the window
+  return (win.screens || []).filter(s => s && SETS[s.set]).map((s, i) => {
+    const placed = [s.x, s.y, s.size].every(v => typeof v === "number" && isFinite(v)) && s.size > 0;
+    return { id: String(s.id || `${s.set}${i + 1}`), set: s.set, home: s.home, auto: !placed,
+             x: placed ? s.x : 0, y: placed ? s.y : 0, size: placed ? s.size : 0,
+             device: s.device == null ? SETS[s.set].device : String(s.device) };
+  });
+}
+function makeScreens() {
+  if (q.has("window")) {
+    const win = hubWindow(q.get("window")), list = win ? fromHub(win) : [];
+    if (list.length) { winInfo = !!win.info; return list; }
+    if (win) layoutNote = `window "${q.get("window")}" has no usable screens`;
+    return [{ id: "flight", set: "flight", auto: true, device: SETS.flight.device }];   // something to look at, plus the note
+  }
+  const list = (q.get("screens") || "").split(",").map(s => s.trim()).filter(s => SETS[s]);
+  if (list.length)       // fitted by place(); buttons by set until units can be claimed (F16 MFD 1 = systems, 2 = flight)
+    return list.map((set, i) => ({ id: list.length === 1 ? set : `${set}${i + 1}`, set, auto: true, device: SETS[set].device }));
+  const s = n("s", 720);  // calibrated, physical px on the 1920x720 Prechen
+  return [{ id: "L", set: "systems", x: n("lx", 30), y: n("ly", 0), size: s, device: "b351" },
+          { id: "R", set: "flight", x: n("rx", 1170), y: n("ry", 0), size: s, device: "b352" }];
+}
+const SCREENS = makeScreens();
+// Link / last-presses box: the legacy two-screen layout (where it sits in the bezel gap), a hub window with
+// "info": true, ?debug=1, or when the layout had a problem. Placed after the first screen when there are two or more.
+const LEGACY = !q.has("screens") && !q.has("window");
+const SHOW_LINK = LEGACY || winInfo || q.get("debug") === "1" || !!layoutNote;
+const HOME = { systems: "PWR", flight: "FLT" };
+const homeOf = s => (s.home && SETS[s.set].tabs.includes(s.home) ? s.home : HOME[s.set]);
+// per-screen page state: which page, and where an automatic jump (BIO on foot, GND in LAND, NAV) came from
+const sv = Object.fromEntries(SCREENS.map(s => [s.id, { page: homeOf(s), home: homeOf(s), bioJumped: false, bioPrev: null,
+  gndJumped: false, gndPrev: null, gndDismissed: false, navAuto: false }]));
+const setOf = id => SETS[SCREENS.find(s => s.id === id).set];
+const screensWith = page => SCREENS.filter(s => SETS[s.set].tabs.includes(page));
 // Served by the bridge (http://127.0.0.1:8765/mfd/): connect back to wherever the page came from.
 // Opened as a file: the default bridge address. ?ws=ws://host:port overrides both.
 const WS_URL = q.get("ws") || (location.protocol.startsWith("http") ? `ws://${location.host}` : "ws://127.0.0.1:8765");
 const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
 const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
-const PID = { L: /b351/i, R: /b352/i };        // F16 MFD 1 = left, F16 MFD 2 = right
 // Read the Cougar MFD buttons? Only the cockpit page should, or every open page (a test tab, a tablet) reacts to
 // the same press. ?cougars=1 / ?cougars=0 decides; without it, a page opened as a file does (older launchers) and a
 // page served by the bridge doesn't.
@@ -220,7 +277,7 @@ const CHKGEAR_SPD = 15;       // ...slower than this (m/s, so low fast passes do
 const CHKGEAR_VS = -1;        // ...descending...
 const CHKGEAR_HOLD_MS = 1000; // ...for this long
 const CHKGEAR_REPEAT_MS = 4000; // last height older than this is forgotten (no "late" callouts from an old approach)
-const SPACE_RALT_M = 20000;
+const SPACE_RALT_M = 20000;   // radar readings above this don't count as "near ground" for SPACE (seen: 50 km, 523 km, 56,000 km)
 // Ground under track (left MFD "GND", pops up in LAND). Tail = how far the tail sits behind the radar point.
 // Connie measured ~35-45 m on 2026-12-08 (tower flyby, lights as marker) -> L.
 const TERR_SIZES = { S: 10, M: 20, L: 40, XL: 70 };
@@ -230,7 +287,7 @@ const TERR_TURN_DEG = 25;     // turned more than this since an edge -> it's no 
 const TERR_MARGIN_M = 5;      // extra distance before TAIL CLEAR
 const TERR_KEEP_M = 300;      // trail kept (metres travelled)
 const TERR_RANGES = [60, 120, 200];
-const TERR_BACK_MS = 5000;    // pop-up goes back this long after landing / leaving LAND   // radar readings above this don't count as "near ground" for SPACE (seen: 50 km, 523 km, 56,000 km)
+const TERR_BACK_MS = 5000;    // pop-up goes back this long after landing / leaving LAND
 const RALT_JUMP_M = 100;      // ...only if radar jumped up by more than this to get there
 const RALT_ECHO_MAX_MS = 25000; // longest dropout seen was 19 s; after this, believe it
 
@@ -275,7 +332,7 @@ function send(action, side) {
   pending[action] = side;
 }
 function onAck(m) {
-  const side = pending[m.ack] || "L";
+  const side = pending[m.ack] || SCREENS[0].id;
   delete pending[m.ack];
   pressLog.unshift(`${new Date().toTimeString().slice(0, 8)} ${m.ack}: ${m.why}`); pressLog.length = Math.min(pressLog.length, 6);
   const why = { "unbound": "NO KEYBOARD BIND — set one in SC", "SC not in front": "SC IS NOT THE WINDOW IN FRONT",
@@ -284,8 +341,7 @@ function onAck(m) {
 }
 
 // ===== pages =====
-const st = { page: { L: "PWR", R: "FLT" }, armed: null, bioAuto: true, bioJumped: false, bioPrev: "PWR", footWas: false, flt: { pin: null, auto: null }, navAuto: false, radar: { echo: false, prev: null, since: 0 } };
-const TABS = { L: ["PWR", "WPN", "ALRT", "BIO", "GND"], R: ["FLT", "IFCS", "NAV", null, null] };
+const st = { armed: null, bioAuto: true, footWas: false, flt: { pin: null, auto: null }, radar: { echo: false, prev: null, since: 0 } };
 const pw = k => !!V("power." + k);
 const flag = (label, on, action, sub) => ({ label, sub: () => sub ? sub() : (on() ? "ON" : "OFF"), lit: on, action });
 
@@ -331,8 +387,8 @@ const OSB = {
     17: { label: "CLEAR", sub: () => "trail", fn: () => { tr.pts = []; tr.edges = []; tr.lastG = null; } },
     16: { label: "AUTO", sub: () => (tr.auto ? "POP-UP ON" : "OFF"), lit: () => tr.auto,
           fn: () => { tr.auto = !tr.auto; store.set("terrain.auto", tr.auto); } },
-    10: { label: "BACK", sub: () => (tr.jumped ? "to " + tr.prev : ""),
-          fn: () => { st.page.L = tr.jumped ? tr.prev : "PWR"; tr.jumped = false; tr.dismissed = true; } },
+    10: { label: "BACK", sub: sid => (sv[sid].gndJumped ? "to " + sv[sid].gndPrev : ""),
+          fn: sid => { const w = sv[sid]; w.page = w.gndJumped ? w.gndPrev : w.home; w.gndJumped = false; w.gndDismissed = true; } },
   },
   BIO: {
     15: { label: "AUTO", sub: () => (st.bioAuto ? "ON FOOT → BIO" : "OFF"), lit: () => st.bioAuto,
@@ -383,9 +439,9 @@ const annCls = s => {
   if (!s || s === "off" || s === "unspecified") return "";
   return (s.startsWith("major") ? "major" : s.startsWith("minor") ? "minor" : "nominal") + (s.endsWith("flashing") ? " flash" : "");
 };
-const ANN = { L: [["pwr", "PWR"], ["wpn", "WPN"], ["thr", "THR"], ["shld", "SHLD"], ["cool", "COOL"]],
-              R: [["qdrv", "QDRV"], ["radr", "RADR"], ["prox", "PROX"], ["hit", "HIT"], ["misl", "MISL"]] };
-const annStrip = side => `<div class="ann">${ANN[side].map(([k, t]) => `<span class="${annCls(V("annunciators." + k))}">${t}</span>`).join("")}</div>`;
+const ANN = { sys: [["pwr", "PWR"], ["wpn", "WPN"], ["thr", "THR"], ["shld", "SHLD"], ["cool", "COOL"]],
+              flt: [["qdrv", "QDRV"], ["radr", "RADR"], ["prox", "PROX"], ["hit", "HIT"], ["misl", "MISL"]] };
+const annStrip = sid => `<div class="ann">${ANN[setOf(sid).ann].map(([k, t]) => `<span class="${annCls(V("annunciators." + k))}">${t}</span>`).join("")}</div>`;
 
 function overlayBio() {
   if (link === "nobridge") return `NO LINK<small>bridge.py is not running</small>`;
@@ -510,7 +566,7 @@ const BODY = {
       </div>${s.note ? `<div class="note" style="color:var(--minor)">${s.note}</div>` : ""}</div>`;
   },
   ALRT() {
-    const all = [...ANN.L, ...ANN.R];
+    const all = [...ANN.sys, ...ANN.flt];
     return `<div class="title">WARNING PANEL</div><div class="grid10">${all.map(([k, t]) => `<span class="${annCls(V("annunciators." + k))}">${t}</span>`).join("")}</div>`;
   },
   IFCS() {
@@ -546,11 +602,11 @@ const BODY = {
       <div class="cpl ${cpl ? "" : "dec"}">${cpl ? "COUPLED" : "DECOUPLED"}</div>
       ${chips(true)}${gMeter()}${boostMeter()}${h2Meter()}</div>`;
   },
-  NAV() {
+  NAV(sid) {
     const spd = +V("flight.instruments.speed") || 0;
     const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
     return `<div class="fl" style="display:flex;flex-direction:column;gap:12px">
-      <div class="title" style="margin:8px 0 0">NAV MODE · QDRV ${q || "—"}${st.navAuto ? " · AUTO" : ""}</div>
+      <div class="title" style="margin:8px 0 0">NAV MODE · QDRV ${q || "—"}${sid && sv[sid].navAuto ? " · AUTO" : ""}</div>
       <div class="big2" style="font-size:64px">${Math.round(spd)}<small>m/s</small></div>
       ${chips(true)}${h2Meter()}${boostMeter()}
       <div class="boxes"><div>SHIELDS<b>${pw("shield_generators") ? "ON" : "OFF"}</b></div><div>G<b>${(+V("flight.instruments.g_meter.current") || 0).toFixed(1)}</b></div></div>
@@ -803,7 +859,7 @@ function chips(space) {
 const angDiff = (a, b) => { const d = Math.abs(((a - b) % 360) + 360) % 360; return d > 180 ? 360 - d : d; };
 const tr = { pts: [], edges: [], dist: 0, z: 0, lastT: 0, lastG: null, hNow: null, hdg: 0, gearWas: null, gearT: 0,
   dir: "FWD", range: store.get("terrain.range", 1), auto: store.get("terrain.auto", true), sizes: store.get("terrain.sizes", {}),
-  jumped: false, dismissed: false, prev: "PWR", offSince: 0, inLandWas: false,
+  offSince: 0, inLandWas: false,          // pop-up state per screen lives in sv[]
   cls() { return V("class_name") || "?"; },
   size() { return this.sizes[this.cls()] || "M"; },
   floor() {
@@ -865,16 +921,20 @@ function updateTerrPage() {
   const inLand = !!v && (st.flt.pin || st.flt.auto) === "LAND";
   const landed = !!V("flight.state.is_landed");
   const active = inLand && !landed;
-  if (active && !tr.inLandWas) { tr.dismissed = false; }
+  const fresh = active && !tr.inLandWas;                    // a new approach: the pop-up may come up again
   if (!inLand && tr.inLandWas) tr.dir = "FWD";             // never leave REVERSE on by accident
   tr.inLandWas = inLand;
-  if (active && tr.auto && !tr.dismissed && !tr.jumped && st.page.L !== "GND" && st.page.L !== "BIO") {
-    tr.prev = st.page.L; st.page.L = "GND"; tr.jumped = true;
-  }
   tr.offSince = active ? 0 : (tr.offSince || now);
-  if (tr.jumped && !active && now - tr.offSince > TERR_BACK_MS) {
-    if (st.page.L === "GND") st.page.L = tr.prev;
-    tr.jumped = false;
+  for (const s of screensWith("GND")) {                    // every screen whose set has GND
+    const w = sv[s.id];
+    if (fresh) w.gndDismissed = false;
+    if (active && tr.auto && !w.gndDismissed && !w.gndJumped && w.page !== "GND" && w.page !== "BIO") {
+      w.gndPrev = w.page; w.page = "GND"; w.gndJumped = true;
+    }
+    if (w.gndJumped && !active && now - tr.offSince > TERR_BACK_MS) {
+      if (w.page === "GND") w.page = w.gndPrev;
+      w.gndJumped = false;
+    }
   }
 }
 
@@ -882,11 +942,12 @@ function updateTerrPage() {
 function updateBioPage() {
   const loc = g("actor.state.locomotion") || "";
   const onFoot = !!loc && !loc.endsWith("SEATED");
-  if (onFoot && !st.footWas && st.bioAuto && st.page.L !== "BIO") {
-    st.bioPrev = st.page.L; st.page.L = "BIO"; st.bioJumped = true;
+  for (const s of screensWith("BIO")) {                    // every screen whose set has BIO
+    const w = sv[s.id];
+    if (onFoot && !st.footWas && st.bioAuto && w.page !== "BIO") { w.bioPrev = w.page; w.page = "BIO"; w.bioJumped = true; }
+    if (!onFoot && st.footWas && w.bioJumped && w.page === "BIO") w.page = w.bioPrev;
+    if (!onFoot) w.bioJumped = false;
   }
-  if (!onFoot && st.footWas && st.bioJumped && st.page.L === "BIO") { st.page.L = st.bioPrev; }
-  if (!onFoot) st.bioJumped = false;
   st.footWas = onFoot;
 }
 
@@ -937,10 +998,14 @@ function updateNav(dens) {
   // NAV page: only when in NAV mode AND high enough to actually use QT (thin enough air); hysteresis on the way back
   const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
   const nav = q && q !== "OFF" && q !== "UNSPECIFIED";
-  const thin = st.navAuto ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
+  const navScreens = screensWith("NAV");
+  const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
   const navReady = nav && thin;
-  if (navReady && st.page.R === "FLT" && !st.navWas) { st.page.R = "NAV"; st.navAuto = true; }
-  if (!navReady && st.navAuto && st.page.R === "NAV") { st.page.R = "FLT"; st.navAuto = false; }
+  for (const s of navScreens) {                            // every screen whose set has NAV
+    const w = sv[s.id];
+    if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
+    if (!navReady && w.navAuto && w.page === "NAV") { w.page = "FLT"; w.navAuto = false; }
+  }
   st.navWas = navReady;
 }
 
@@ -951,88 +1016,114 @@ function osbPlace(k) {
   if (k <= 15) return ["bot", `left:${along(15 - k)}px;top:${S - EDGE}px`];
   return ["l", `top:${along(20 - k)}px`];
 }
-const osbsOf = side => {
-  const page = st.page[side], map = OSB[page] || {}, o = [];
-  TABS[side].forEach((nm, i) => (o[i + 1] = nm && { label: nm, sel: page === nm, tab: nm }));
+const osbsOf = sid => {
+  const page = sv[sid].page, map = OSB[page] || {}, o = [];
+  setOf(sid).tabs.forEach((nm, i) => (o[i + 1] = nm && { label: nm, sel: page === nm, tab: nm }));
   for (let k = 6; k <= 20; k++) o[k] = map[k] || null;
   return o;
 };
-function drawSide(side) {
-  const el = document.getElementById(side), osbs = osbsOf(side);
+const box = sid => document.getElementById("mfd-" + sid);
+for (const s of SCREENS) {                               // one 720x720 box per screen
+  const el = document.createElement("div");
+  el.id = "mfd-" + s.id; el.className = "mfd";
+  document.getElementById("screens").appendChild(el);
+}
+function drawScreen(sid) {
+  const osbs = osbsOf(sid), page = sv[sid].page;
   let html = "";
   for (let k = 1; k <= 20; k++) {
     const o = osbs[k], [cls, sty] = osbPlace(k);
     if (!o) { html += `<div class="osb ${cls} na" style="${sty}" data-k="${k}">—</div>`; continue; }
-    const lit = o.lit && o.lit(), sub = o.sub ? o.sub() : "";
-    const state = o.sel || (o.selFn && o.selFn()) ? "sel" : st.armed && st.armed === o.guarded ? "armed" : lit ? "on" : "";
+    const lit = o.lit && o.lit(sid), sub = o.sub ? o.sub(sid) : "";
+    const state = o.sel || (o.selFn && o.selFn(sid)) ? "sel" : st.armed && st.armed === o.guarded ? "armed" : lit ? "on" : "";
     html += `<div class="osb ${cls} ${state}" style="${sty}" data-k="${k}">${o.label}${sub ? `<small>${sub}</small>` : ""}</div>`;
   }
-  const ov = st.page[side] === "BIO" ? overlayBio() : overlay();
-  const page = st.page[side];
-  const tt = toast[side] && performance.now() - toast[side].t < (toast[side].ok ? 900 : 2500) ? toast[side] : null;
-  html += `<div class="content">${annStrip(side)}${ov ? `<div class="overlay">${ov}</div>` : BODY[page]()}${
+  const ov = page === "BIO" ? overlayBio() : overlay();
+  const tt = toast[sid] && performance.now() - toast[sid].t < (toast[sid].ok ? 900 : 2500) ? toast[sid] : null;
+  html += `<div class="content">${annStrip(sid)}${ov ? `<div class="overlay">${ov}</div>` : BODY[page](sid)}${
     tt ? `<div class="toast ${tt.ok ? "good" : ""}">${tt.text}</div>` : ""}</div>`;
-  el.innerHTML = html;
+  box(sid).innerHTML = html;
 }
 function draw() {
-  drawSide("L"); drawSide("R");
-  document.getElementById("link").innerHTML = `link: ${link} · ${fps} fps<br>last presses:<br>${pressLog.join("<br>")}`;
+  for (const s of SCREENS) drawScreen(s.id);
+  if (SHOW_LINK) document.getElementById("link").innerHTML = (layoutNote ? `<span style="color:var(--minor)">${layoutNote}</span><br>` : "")
+    + `link: ${link} · ${fps} fps<br>last presses:<br>${pressLog.join("<br>")}`;
 }
 
 // ===== input: OSB press (Cougar or mouse) =====
-const flashes = {};
-function press(side, k) {
-  const o = osbsOf(side)[k];
-  flashes[side + k] = performance.now();
+const flashes = {};                                      // "screen:osb" -> time pressed
+function press(sid, k) {
+  const o = osbsOf(sid)[k], w = sv[sid];
+  flashes[sid + ":" + k] = performance.now();
   if (!o) return;
-  if (o.tab) { st.page[side] = o.tab; if (side === "R") st.navAuto = false; if (side === "L") { st.bioJumped = false; tr.jumped = false; } return; }
-  if (o.fn) { o.fn(); return; }
+  if (o.tab) {
+    // A page picked by hand wins over the automatic ones: no jump back from BIO / NAV, and the GND pop-up stays
+    // away until the next approach (before, a page picked in LAND was replaced by GND on the next redraw).
+    w.page = o.tab; w.navAuto = false; w.bioJumped = false; w.gndJumped = false; w.gndDismissed = true;
+    return;
+  }
+  if (o.fn) { o.fn(sid); return; }
   if (o.guarded && st.armed !== o.guarded) {
     st.armed = o.guarded; clearTimeout(press.t); press.t = setTimeout(() => (st.armed = null), 3000); return;
   }
   st.armed = null;
-  send(typeof o.action === "function" ? o.action() : o.action, side);
+  send(typeof o.action === "function" ? o.action() : o.action, sid);
 }
 // pointerdown, not click: the panel redraws ~15x/s and replaces the buttons, so a click (press and release on the
 // same element) almost never survives. Acting on press also suits a cockpit button and works for mouse, pen and touch.
-for (const side of ["L", "R"]) document.getElementById(side).addEventListener("pointerdown", e => {
+for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
   if (e.button !== 0) return;                     // primary button / touch / pen only
-  const t = e.target.closest(".osb"); t && press(side, +t.dataset.k);
+  const t = e.target.closest(".osb"); t && press(s.id, +t.dataset.k);
 });
 
-const prev = {}, held = { L: new Set(), R: new Set() };
+// Button units: a screen takes the unit whose gamepad id contains its "device" text (default: the Cougars' USB
+// product IDs). Previous button states are kept per pad slot, not per id: two identical units share an id.
+const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
 function pollPads() {
-  held.L.clear(); held.R.clear();
+  for (const s of SCREENS) held[s.id].clear();
   if (!COUGARS) return;
   for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
     if (!p) continue;
-    const side = PID.L.test(p.id) ? "L" : PID.R.test(p.id) ? "R" : null;
-    if (!side) continue;
-    const was = prev[p.id] || [];
+    const id = p.id.toLowerCase();
+    const mine = SCREENS.filter(s => s.device && id.includes(s.device.toLowerCase()));
+    if (!mine.length) continue;
+    const was = prev[p.index] || [];
     p.buttons.forEach((b, i) => {
       if (i >= 20) return;
-      if (b.pressed) held[side].add(i + 1);
-      if (b.pressed && !was[i]) press(side, i + 1);
+      for (const s of mine) {
+        if (b.pressed) held[s.id].add(i + 1);
+        if (b.pressed && !was[i]) press(s.id, i + 1);
+      }
     });
-    prev[p.id] = p.buttons.map(b => b.pressed);
+    prev[p.index] = p.buttons.map(b => b.pressed);
   }
 }
 setInterval(pollPads, 10);   // timer, so it keeps working while SC has focus
 
+// Positions and sizes are physical pixels of the display; CSS pixels = physical / devicePixelRatio.
 function place() {
   const dpr = devicePixelRatio || 1;
-  for (const s of ["L", "R"]) Object.assign(document.getElementById(s).style, {
-    left: POS[s][0] / dpr + "px", top: POS[s][1] / dpr + "px", transform: `scale(${1 / dpr})`,
+  const fit = SCREENS.filter(s => s.auto);
+  if (fit.length) {          // largest equal squares side by side, spread evenly, centred vertically
+    const W = innerWidth * dpr, H = innerHeight * dpr, N = fit.length;
+    const size = Math.floor(Math.min(H, W / N)), gap = (W - N * size) / (N + 1);
+    fit.forEach((s, i) => Object.assign(s, { size, x: Math.round(gap * (i + 1) + size * i), y: Math.round((H - size) / 2) }));
+  }
+  for (const s of SCREENS) Object.assign(box(s.id).style, {
+    left: s.x / dpr + "px", top: s.y / dpr + "px", transform: `scale(${s.size / S / dpr})`,
   });
+  const lk = document.getElementById("link");
+  lk.style.display = SHOW_LINK ? "" : "none";
+  lk.style.left = SCREENS.length > 1 ? (SCREENS[0].x + SCREENS[0].size) / dpr + 10 + "px" : "10px";   // in the gap after the first screen
 }
 addEventListener("resize", place);
 place(); connect();
 setInterval(() => {
   updateModes();
   draw();
-  const mark = (side, k) => { const el = document.querySelector(`#${side} .osb[data-k="${k}"]`); el && el.classList.add("hit"); };
-  for (const key in flashes) if (performance.now() - flashes[key] < 150) mark(key[0], key.slice(1));
-  for (const side of ["L", "R"]) held[side].forEach(k => mark(side, k));   // lit for as long as it's held
+  const mark = (sid, k) => { const el = box(sid) && box(sid).querySelector(`.osb[data-k="${k}"]`); el && el.classList.add("hit"); };
+  for (const key in flashes) if (performance.now() - flashes[key] < 150) { const [sid, k] = key.split(":"); mark(sid, k); }
+  for (const s of SCREENS) held[s.id].forEach(k => mark(s.id, k));   // lit for as long as it's held
 }, 66);   // ~15 fps redraw, plenty for 14-20 Hz telemetry
 </script>
 </body>
