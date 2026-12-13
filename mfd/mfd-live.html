@@ -159,6 +159,21 @@
   .bio .cell b { display: block; font-size: 22px; font-weight: normal; color: var(--fg); }
   .bio .cell.warn b { color: var(--minor); } .bio .cell.bad b { color: var(--major); }
   .bio svg { display: block; width: 100%; height: 34px; }
+  /* adjust mode (?adjust=1): placing screens, claiming units, teaching unknown units */
+  .adj { position: absolute; inset: 0; border-radius: 28px; border: 2px solid var(--faint); text-align: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 12px; font-size: 22px; padding: 0 110px; }
+  .adj.sel { border: 4px solid var(--fg); background: #06141a; }
+  .adj.wait { border: 3px dashed var(--minor); }
+  .adj .big { font-size: 34px; color: var(--minor); line-height: 1.25; }
+  .adj .keys { font-size: 17px; color: var(--dim); line-height: 1.55; }
+  .adj .ok { color: var(--ok); } .adj .warn { color: var(--minor); } .adj .dim { color: var(--dim); font-size: 18px; }
+  .tick { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid var(--fg); border-radius: 50%; }
+  .tick.done { background: var(--ok); border-color: var(--ok); }
+  .tick.next { width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 5px solid var(--minor); animation: blink .5s steps(1) infinite; }
+  /* The panel redraws ~15x/s with new elements, so a CSS blink would restart every 66 ms and never reach its
+     "off" half. Every blink is started at the same point of one shared clock instead (--blink-at, set before each
+     redraw), so it runs on through the redraws. */
+  .flash, .osb.armed, .bigwarn, .status .mov b, .tick.next { animation-delay: var(--blink-at, 0s); }
   #link { position: fixed; left: 760px; top: 10px; width: 400px; color: var(--dim); font-size: 13px; line-height: 1.6; }
 </style>
 </head>
@@ -197,9 +212,15 @@ function hubWindow(id) {  // synchronous on purpose: the screens must be known b
 function fromHub(win) {   // screens without x / y / size are fitted to the window
   return (win.screens || []).filter(s => s && SETS[s.set]).map((s, i) => {
     const placed = [s.x, s.y, s.size].every(v => typeof v === "number" && isFinite(v)) && s.size > 0;
+    const okMap = Array.isArray(s.map) && s.map.length === 20 && s.map.every(b => Number.isInteger(b));
+    const okBezel = s.bezel && typeof s.bezel.inset === "number" && typeof s.bezel.spread === "number";
+    // device: text in the gamepad id ("" = no unit); pad: the pad slot, only when two units share an id;
+    // map: button index for OSB 1..20 (units taught in adjust mode; without it, button n = OSB n)
     return { id: String(s.id || `${s.set}${i + 1}`), set: s.set, home: s.home, auto: !placed,
              x: placed ? s.x : 0, y: placed ? s.y : 0, size: placed ? s.size : 0,
-             device: s.device == null ? SETS[s.set].device : String(s.device) };
+             device: s.device == null ? SETS[s.set].device : String(s.device),
+             pad: Number.isInteger(s.pad) ? s.pad : null, map: okMap ? s.map : null,
+             bezel: okBezel ? { inset: s.bezel.inset, spread: s.bezel.spread } : null };
   });
 }
 function makeScreens() {
@@ -226,17 +247,25 @@ const homeOf = s => (s.home && SETS[s.set].tabs.includes(s.home) ? s.home : HOME
 // per-screen page state: which page, and where an automatic jump (BIO on foot, GND in LAND, NAV) came from
 const sv = Object.fromEntries(SCREENS.map(s => [s.id, { page: homeOf(s), home: homeOf(s), bioJumped: false, bioPrev: null,
   gndJumped: false, gndPrev: null, gndDismissed: false, navAuto: false }]));
-const setOf = id => SETS[SCREENS.find(s => s.id === id).set];
+const scr = id => SCREENS.find(s => s.id === id);
+const setOf = id => SETS[scr(id).set];
 const screensWith = page => SCREENS.filter(s => SETS[s.set].tabs.includes(page));
 // Served by the bridge (http://127.0.0.1:8765/mfd/): connect back to wherever the page came from.
 // Opened as a file: the default bridge address. ?ws=ws://host:port overrides both.
 const WS_URL = q.get("ws") || (location.protocol.startsWith("http") ? `ws://${location.host}` : "ws://127.0.0.1:8765");
-const S = 720, SPREAD = 0.62, EDGE = Math.round(0.07 * S);
-const along = i => Math.round((0.5 - SPREAD / 2 + (SPREAD / 4) * i) * S);
+const S = 720;
+// OSB label positions, as fractions of the 720 box: inset from the edge, and the span of the 5 buttons along a side.
+// The Cougar values are the default (mfd-calibration); other bezels set their own per screen ("bezel" in the layout).
+const BEZEL = { inset: 0.07, spread: 0.62 };
+const bezelOf = s => (s && s.bezel) || BEZEL;
+const edgeOf = b => Math.round(b.inset * S);
+const alongOf = (b, i) => Math.round((0.5 - b.spread / 2 + (b.spread / 4) * i) * S);
 // Read the Cougar MFD buttons? Only the cockpit page should, or every open page (a test tab, a tablet) reacts to
 // the same press. ?cougars=1 / ?cougars=0 decides; without it, a page opened as a file does (older launchers) and a
 // page served by the bridge doesn't.
 const COUGARS = q.has("cougars") ? q.get("cougars") !== "0" : location.protocol === "file:";
+// ?adjust=1: place the screens, claim a button unit for each, teach unknown units; Enter saves to the hub's layout.
+const ADJUST = q.get("adjust") === "1";
 
 // ===== FLT mode thresholds (tweak here) =====
 const LAND_IN_M = 500;        // radar alt below this (or gear not up, or landed) -> LAND
@@ -314,7 +343,7 @@ function connect() {
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.ack) { onAck(m); return; }
-    if (m.op) return;                                          // protocol replies (ack / error for the mute toggle)
+    if (m.op) { onOpReply(m); return; }                        // protocol replies (mute toggle, layout save)
     if (m.hub) hubSt = m.hub;
     if (!("status" in m)) return;                              // hub-only update (mute changed)
     link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
@@ -1010,11 +1039,19 @@ function updateNav(dens) {
 }
 
 // ===== render =====
-function osbPlace(k) {
-  if (k <= 5) return ["top", `left:${along(k - 1)}px;top:${EDGE}px`];
+function osbPlace(k, b) {
+  const E = edgeOf(b), along = i => alongOf(b, i);
+  if (k <= 5) return ["top", `left:${along(k - 1)}px;top:${E}px`];
   if (k <= 10) return ["r", `top:${along(k - 6)}px`];
-  if (k <= 15) return ["bot", `left:${along(15 - k)}px;top:${S - EDGE}px`];
+  if (k <= 15) return ["bot", `left:${along(15 - k)}px;top:${S - E}px`];
   return ["l", `top:${along(20 - k)}px`];
+}
+function osbPoint(k, b) {      // centre of OSB k's label spot (adjust mode ticks)
+  const E = edgeOf(b), along = i => alongOf(b, i);
+  if (k <= 5) return [along(k - 1), E];
+  if (k <= 10) return [S - E, along(k - 6)];
+  if (k <= 15) return [along(15 - k), S - E];
+  return [E, along(20 - k)];
 }
 const osbsOf = sid => {
   const page = sv[sid].page, map = OSB[page] || {}, o = [];
@@ -1029,10 +1066,10 @@ for (const s of SCREENS) {                               // one 720x720 box per 
   document.getElementById("screens").appendChild(el);
 }
 function drawScreen(sid) {
-  const osbs = osbsOf(sid), page = sv[sid].page;
+  const osbs = osbsOf(sid), page = sv[sid].page, bz = bezelOf(scr(sid));
   let html = "";
   for (let k = 1; k <= 20; k++) {
-    const o = osbs[k], [cls, sty] = osbPlace(k);
+    const o = osbs[k], [cls, sty] = osbPlace(k, bz);
     if (!o) { html += `<div class="osb ${cls} na" style="${sty}" data-k="${k}">—</div>`; continue; }
     const lit = o.lit && o.lit(sid), sub = o.sub ? o.sub(sid) : "";
     const state = o.sel || (o.selFn && o.selFn(sid)) ? "sel" : st.armed && st.armed === o.guarded ? "armed" : lit ? "on" : "";
@@ -1045,7 +1082,7 @@ function drawScreen(sid) {
   box(sid).innerHTML = html;
 }
 function draw() {
-  for (const s of SCREENS) drawScreen(s.id);
+  for (const s of SCREENS) ADJUST ? drawAdjust(s.id) : drawScreen(s.id);
   if (SHOW_LINK) document.getElementById("link").innerHTML = (layoutNote ? `<span style="color:var(--minor)">${layoutNote}</span><br>` : "")
     + `link: ${link} · ${fps} fps<br>last presses:<br>${pressLog.join("<br>")}`;
 }
@@ -1072,33 +1109,174 @@ function press(sid, k) {
 // pointerdown, not click: the panel redraws ~15x/s and replaces the buttons, so a click (press and release on the
 // same element) almost never survives. Acting on press also suits a cockpit button and works for mouse, pen and touch.
 for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
-  if (e.button !== 0) return;                     // primary button / touch / pen only
+  if (e.button !== 0 || ADJUST) return;           // primary button / touch / pen only; adjust mode has its own
   const t = e.target.closest(".osb"); t && press(s.id, +t.dataset.k);
 });
 
 // Button units: a screen takes the unit whose gamepad id contains its "device" text (default: the Cougars' USB
-// product IDs). Previous button states are kept per pad slot, not per id: two identical units share an id.
+// product IDs) and, when two units share an id, sits in its "pad" slot. A taught unit has a "map" (button index per
+// OSB). Previous button states are kept per pad slot, not per id: two identical units share an id.
 const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
+const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+const padMatches = (s, p) => !!s.device && p.id.toLowerCase().includes(s.device.toLowerCase()) && (s.pad == null || s.pad === p.index);
 function pollPads() {
   for (const s of SCREENS) held[s.id].clear();
-  if (!COUGARS) return;
-  for (const p of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!p) continue;
-    const id = p.id.toLowerCase();
-    const mine = SCREENS.filter(s => s.device && id.includes(s.device.toLowerCase()));
-    if (!mine.length) continue;
-    const was = prev[p.index] || [];
-    p.buttons.forEach((b, i) => {
-      if (i >= 20) return;
-      for (const s of mine) {
-        if (b.pressed) held[s.id].add(i + 1);
-        if (b.pressed && !was[i]) press(s.id, i + 1);
+  if (!COUGARS && !ADJUST) return;
+  for (const p of pads()) {
+    const was = prev[p.index] || [], now = p.buttons.map(b => b.pressed);
+    prev[p.index] = now;
+    if (ADJUST) { now.forEach((d, i) => d && !was[i] && adjustPad(p, i)); continue; }
+    for (const s of SCREENS) {
+      if (!padMatches(s, p)) continue;
+      for (let k = 1; k <= 20; k++) {
+        const bi = s.map ? s.map[k - 1] : k - 1;
+        if (now[bi]) held[s.id].add(k);
+        if (now[bi] && !was[bi]) press(s.id, k);
       }
-    });
-    prev[p.index] = p.buttons.map(b => b.pressed);
+    }
   }
 }
 setInterval(pollPads, 10);   // timer, so it keeps working while SC has focus
+
+// ===== adjust mode =====
+// Everything is shown inside the squares: on a bezel rig nothing else is visible. MFD buttons don't act here;
+// a press claims the unit for the selected screen (or selects the screen it already belongs to).
+const KNOWN_20 = id => /F16 MFD|b351|b352/i.test(id);    // units whose buttons 1-20 are OSB 1-20 (Thrustmaster Cougar)
+const adj = { sel: 0, learn: null, note: "", warn: false, noteT: 0, saving: null, drag: null, dirty: false };
+const adjNote = (text, warn) => Object.assign(adj, { note: text, warn: !!warn, noteT: performance.now() });
+const shortDev = id => String(id).replace(/\s*\(.*$/, "") || String(id);
+const noAdjustUrl = () => { const u = new URL(location.href); u.searchParams.delete("adjust"); return u.toString(); };
+function freeUnit(s) { s.device = ""; s.pad = null; s.map = null; }
+function startLearn(s, p) { adj.learn = { sid: s.id, id: p.id, index: p.index, map: [] }; adj.sel = SCREENS.indexOf(s); }
+function adjustPad(p, bi) {
+  if (adj.learn) {                                       // teaching: one OSB after another, clockwise from top-left
+    const L = adj.learn;
+    if (p.id !== L.id || p.index !== L.index) { adjNote("finish teaching the other unit first (Esc stops)", true); return; }
+    if (L.map.includes(bi)) { adjNote(`that button is already OSB ${L.map.indexOf(bi) + 1}`, true); return; }
+    L.map.push(bi);
+    if (L.map.length === 20) { scr(L.sid).map = L.map; adj.learn = null; adj.dirty = true; adjNote("all 20 buttons learned"); }
+    return;
+  }
+  const sel = SCREENS[adj.sel], owner = SCREENS.find(s => padMatches(s, p));
+  let target = sel.device ? null : sel;
+  if (!target && !owner) target = SCREENS.find(s => !s.device) || null;
+  if (!target) {
+    if (owner) { adj.sel = SCREENS.indexOf(owner); adjNote(`${owner.id} selected`); }
+    else adjNote("every screen has a unit - select one and press Delete to free it", true);
+    return;
+  }
+  if (owner && owner !== target) { freeUnit(owner); adjNote(`unit moved from ${owner.id} to ${target.id}`); }
+  else adjNote(`${target.id}: ${shortDev(p.id)} claimed`);
+  target.device = p.id;
+  target.pad = pads().filter(o => o.id === p.id).length > 1 ? p.index : null;   // identical units: remember the slot
+  target.map = null;
+  adj.sel = SCREENS.indexOf(target); adj.dirty = true;
+  if (!KNOWN_20(p.id)) startLearn(target, p);
+}
+function bezelEdit(s, key, d) {
+  const b = { ...bezelOf(s) };
+  b[key] = Math.round(Math.min(key === "inset" ? 0.3 : 0.98, Math.max(key === "inset" ? 0 : 0.2, b[key] + d)) * 1000) / 1000;
+  s.bezel = b; adj.dirty = true;
+}
+function saveLayout() {
+  if (!q.has("window")) { adjNote("open this page with ?window=<name> to save", true); return; }
+  if (adj.learn) { adjNote("finish teaching the unit first (or Esc)", true); return; }
+  if (!ws || ws.readyState !== 1) { adjNote("no link to the hub - can't save", true); return; }
+  const screens = SCREENS.map(s => {
+    const o = { id: s.id, set: s.set, device: s.device || "" };
+    if (s.home) o.home = s.home;
+    if (!s.auto) Object.assign(o, { x: Math.round(s.x), y: Math.round(s.y), size: Math.round(s.size) });
+    if (s.pad != null) o.pad = s.pad;
+    if (s.map) o.map = s.map;
+    if (s.bezel) o.bezel = s.bezel;
+    return o;
+  });
+  adj.saving = "save-" + Date.now();
+  ws.send(JSON.stringify({ op: "layout.save", id: adj.saving, window: q.get("window"), screens }));
+  adjNote("saving…");
+}
+function onOpReply(m) {
+  if (!adj.saving || m.id !== adj.saving) return;
+  adj.saving = null;
+  if (m.op === "ack") location.replace(noAdjustUrl());    // saved: back to the normal panel with the new layout
+  else adjNote("not saved: " + (m.err || "unknown error"), true);
+}
+addEventListener("keydown", e => {
+  if (!ADJUST) return;
+  const s = SCREENS[adj.sel], k = e.key, step = e.shiftKey ? 10 : 1;
+  const fix = () => { s.auto = false; adj.dirty = true; };   // moved by hand: no longer fitted
+  if (k === "Tab") adj.sel = (adj.sel + (e.shiftKey ? SCREENS.length - 1 : 1)) % SCREENS.length;
+  else if (k === "ArrowLeft") { fix(); s.x -= step; } else if (k === "ArrowRight") { fix(); s.x += step; }
+  else if (k === "ArrowUp") { fix(); s.y -= step; } else if (k === "ArrowDown") { fix(); s.y += step; }
+  else if (k === "+" || k === "=" || k === ";") { fix(); s.size += step; }
+  else if (k === "-" || k === "_") { fix(); s.size = Math.max(50, s.size - step); }
+  else if (k === "[" || k === "{") bezelEdit(s, "spread", k === "{" ? -0.02 : -0.005);
+  else if (k === "]" || k === "}") bezelEdit(s, "spread", k === "}" ? 0.02 : 0.005);
+  else if (k === "," || k === "<") bezelEdit(s, "inset", k === "<" ? -0.01 : -0.002);
+  else if (k === "." || k === ">") bezelEdit(s, "inset", k === ">" ? 0.01 : 0.002);
+  else if (k === "f" || k === "F") { s.auto = true; adj.dirty = true; }
+  else if (k === "b" || k === "B") { s.bezel = null; adj.dirty = true; }
+  else if (k === "Delete" || k === "Backspace") { freeUnit(s); adj.learn = null; adj.dirty = true; adjNote(`${s.id}: unit freed`); }
+  else if (k === "t" || k === "T") {
+    const p = pads().find(x => padMatches(s, x));
+    p ? startLearn(s, p) : adjNote("claim a unit first (press any of its buttons)", true);
+  }
+  else if (k === "Enter") saveLayout();
+  else if (k === "Escape") { if (adj.learn) { adj.learn = null; adjNote("teaching stopped"); } else location.replace(noAdjustUrl()); }
+  else return;
+  e.preventDefault();
+  place();
+});
+for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
+  if (!ADJUST || e.button !== 0) return;
+  adj.sel = SCREENS.indexOf(s);
+  adj.drag = { s, cx: e.clientX, cy: e.clientY, x: s.x, y: s.y };
+  e.preventDefault();
+});
+addEventListener("pointermove", e => {
+  const d = adj.drag;
+  if (!d) return;
+  const dpr = devicePixelRatio || 1;
+  d.s.auto = false; adj.dirty = true;
+  d.s.x = Math.round(d.x + (e.clientX - d.cx) * dpr); d.s.y = Math.round(d.y + (e.clientY - d.cy) * dpr);
+  place();
+});
+addEventListener("pointerup", () => (adj.drag = null));
+addEventListener("wheel", e => {
+  if (!ADJUST) return;
+  const s = SCREENS[adj.sel];
+  s.auto = false; adj.dirty = true;
+  s.size = Math.max(50, s.size + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 1 : 10));
+  place();
+}, { passive: true });
+function drawAdjust(sid) {
+  const s = scr(sid), i = SCREENS.indexOf(s), sel = i === adj.sel, b = bezelOf(s), L = adj.learn && adj.learn.sid === sid ? adj.learn : null;
+  let ticks = "";                                        // drawn last, over the panel's background
+  for (let k = 1; k <= 20; k++) {
+    const [x, y] = osbPoint(k, b), cls = L ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
+    ticks += `<div class="tick ${cls}" style="left:${x}px;top:${y}px"></div>`;
+  }
+  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}</span>`
+                        : `<span class="warn">no unit</span>`;
+  const where = s.auto ? `fitted · size ${Math.round(s.size)}` : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
+  let mid;
+  if (L) mid = `<div class="big">Press the flashing button<br>(OSB ${L.map.length + 1} of 20)</div>
+    <div class="keys">clockwise from top-left · Esc stops</div>`;
+  else if (!s.device && sel) mid = `<div class="big">Press any button on the<br>MFD around this screen</div>`;
+  else if (!s.device) mid = `<div class="dim">select this screen (click or Tab),<br>then press a button on its MFD</div>`;
+  else mid = "";
+  const keys = sel && !L ? `<div class="keys">drag or arrows: move (Shift ×10) · + − or wheel: size<br>F: fit to window · [ ]: OSB spread · , .: OSB inset · B: Cougar spacing<br>
+    Tab: next screen · Delete: free unit · T: teach buttons<br>Enter: save · Esc: leave without saving</div>` : "";
+  const fresh = adj.note && performance.now() - adj.noteT < 5000;
+  const status = (fresh && sel ? `<div class="${adj.warn ? "warn" : "ok"}" style="font-size:19px">${adj.note}</div>` : "")
+    + (sel && !pads().length ? `<div class="warn" style="font-size:18px">no MFD units seen yet - press any MFD button once</div>` : "")
+    + (sel && adj.dirty && !fresh ? `<div class="dim">unsaved changes</div>` : "");
+  box(sid).innerHTML = `<div class="adj ${sel ? "sel" : ""} ${s.device ? "" : "wait"}">
+    <div>${s.id} · ${s.set} · home ${sv[sid].home}</div><div style="font-size:19px">${unit}</div>
+    <div class="dim" style="color:var(--fg)">${where}</div>
+    <div class="dim">OSB inset ${b.inset.toFixed(3)} · spread ${b.spread.toFixed(3)}${s.bezel ? "" : " (Cougar)"}</div>
+    ${mid}${keys}${status}</div>${ticks}`;
+}
 
 // Positions and sizes are physical pixels of the display; CSS pixels = physical / devicePixelRatio.
 function place() {
@@ -1120,6 +1298,7 @@ addEventListener("resize", place);
 place(); connect();
 setInterval(() => {
   updateModes();
+  document.documentElement.style.setProperty("--blink-at", -(performance.now() % 500) + "ms");   // all blinks are .5 s
   draw();
   const mark = (sid, k) => { const el = box(sid) && box(sid).querySelector(`.osb[data-k="${k}"]`); el && el.classList.add("hit"); };
   for (const key in flashes) if (performance.now() - flashes[key] < 150) { const [sid, k] = key.split(":"); mark(sid, k); }

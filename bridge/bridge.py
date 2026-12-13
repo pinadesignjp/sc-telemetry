@@ -255,9 +255,13 @@ async def set_muted(muted):
 
 
 async def hub_op(ws, msg):
-    """The first protocol ops (see the protocol draft): set / toggle the callout mute."""
+    """The first protocol ops (see the protocol draft): set / toggle the callout mute; save a cockpit window's
+    screens from the page's adjust mode."""
     op, var = msg.get("op"), msg.get("var")
-    if var != "hub.callout.muted" or op not in ("set", "toggle"):
+    if op == "layout.save":
+        err = save_layout_window(msg.get("window"), msg.get("screens"))
+        reply = {"op": "error", "id": msg.get("id"), "err": err} if err else {"op": "ack", "id": msg.get("id"), "ok": True}
+    elif var != "hub.callout.muted" or op not in ("set", "toggle"):
         reply = {"op": "error", "id": msg.get("id"), "err": "unknown_var" if op in ("set", "toggle") else "unknown_op"}
     else:
         await set_muted(not voice["muted"] if op == "toggle" else bool(msg.get("value")))
@@ -407,6 +411,85 @@ def serve_layout(query):
             return _http(404, "Not Found", json.dumps(body).encode(), CONTENT_TYPES[".json"])
         body = {"window": win, "problem": problem}
     return _http(200, "OK", json.dumps(body).encode(), CONTENT_TYPES[".json"])
+
+
+def _num(v, lo, hi, integer=False):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not (lo <= v <= hi) or v != v:
+        raise ValueError
+    return int(round(v)) if integer else float(v)
+
+
+def clean_screen(d):
+    """One screen from the page, checked field by field. Unknown fields are dropped."""
+    if not isinstance(d, dict):
+        raise ValueError("a screen must be an object")
+    sid, sset = d.get("id"), d.get("set")
+    if not isinstance(sid, str) or not 0 < len(sid) <= 40:
+        raise ValueError("screen id")
+    if sset not in ("systems", "flight"):
+        raise ValueError(f"screen {sid}: set must be systems or flight")
+    out = {"id": sid, "set": sset}
+    try:
+        if isinstance(d.get("home"), str) and len(d["home"]) <= 10:
+            out["home"] = d["home"]
+        if all(k in d for k in ("x", "y", "size")):             # no position = fitted to the window
+            out.update(x=_num(d["x"], -20000, 20000, True), y=_num(d["y"], -20000, 20000, True),
+                       size=_num(d["size"], 50, 10000, True))
+        if d.get("device") is not None:
+            if not isinstance(d["device"], str) or len(d["device"]) > 200:
+                raise ValueError
+            out["device"] = d["device"]
+        if d.get("pad") is not None:
+            out["pad"] = _num(d["pad"], 0, 63, True)
+        if d.get("map") is not None:
+            m = d["map"]
+            if not isinstance(m, list) or len(m) != 20 or len(set(m)) != 20:
+                raise ValueError
+            out["map"] = [_num(b, 0, 127, True) for b in m]
+        if d.get("bezel") is not None:
+            b = d["bezel"]
+            if not isinstance(b, dict):
+                raise ValueError
+            out["bezel"] = {"inset": round(_num(b.get("inset"), 0.0, 0.3), 4), "spread": round(_num(b.get("spread"), 0.2, 0.98), 4)}
+    except ValueError:
+        raise ValueError(f"screen {sid}: a value is out of range")
+    return out
+
+
+def save_layout_window(wid, screens):
+    """Replace one window's screens in the layout file (other windows and the window's other fields stay).
+    Returns an error text, or None."""
+    if not isinstance(wid, str) or not 0 < len(wid) <= 40:
+        return "window id missing"
+    if not isinstance(screens, list) or not 0 < len(screens) <= 8:
+        return "screens missing"
+    try:
+        clean = [clean_screen(x) for x in screens]
+    except ValueError as e:
+        return str(e)
+    if len({x["id"] for x in clean}) != len(clean):
+        return "two screens have the same id"
+    path = layout_path()
+    if not path:
+        return "no data folder"
+    layout, problem = load_layout()
+    if problem:                                   # don't overwrite a file someone is editing by hand
+        return f"{LAYOUT_FILE} is not usable - fix or delete it first"
+    layout = json.loads(json.dumps(layout))        # a copy (the default must stay untouched)
+    win = next((w for w in layout["windows"] if isinstance(w, dict) and w.get("id") == wid), None)
+    if win is None:
+        win = {"id": wid}
+        layout["windows"].append(win)
+    win["screens"] = clean
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(layout, f, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        return f"couldn't write {LAYOUT_FILE}: {e}"
+    log(f"cockpit layout: saved window {wid} ({len(clean)} screen(s))")
+    return None
 
 
 def origin_allowed(origin):
