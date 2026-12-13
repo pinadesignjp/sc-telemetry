@@ -64,7 +64,7 @@ except ImportError:                                       # older websockets: we
     from websockets import serve
     SERVES_PAGES = False
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -89,7 +89,16 @@ origins = {}                       # ws -> its Origin header, logged once we kno
 ALLOWED_ORIGINS = {None, "null"}
 allowed_origins = set(ALLOWED_ORIGINS)
 refused_logged = {}                # origin -> time last logged, so a page retrying can't flood the log
-MFD_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mfd"))
+def _mfd_dir():
+    """The MFD pages and the default callout sounds. From source: the repo's mfd folder next to this one.
+    In the release (a one-file exe that unpacks itself to a temporary folder): the mfd folder the release zip
+    puts next to SC Telemetry.exe."""
+    if getattr(sys, "frozen", False):
+        return os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "mfd")
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mfd"))
+
+
+MFD_DIR = _mfd_dir()
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".json": "application/json", ".wav": "audio/wav",
                  ".mp3": "audio/mpeg", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}

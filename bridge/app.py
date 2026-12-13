@@ -1194,7 +1194,9 @@ class Info:
 
 # ------------------------------------------------------------------ self-test (release build)
 def selftest(out_path):
-    """Start the bridge in demo mode without a window, check frames flow, stop it, report."""
+    """Start the bridge in demo mode without a window, check frames flow, the MFD page is served and the
+    callout sounds are there, stop it, report. (The release build runs this with the mfd folder next to the exe,
+    as the zip ships it.)"""
     lines = []
     bridge.log_sinks.append(lines.append)
     h, ok = hubmod.Hub(), False
@@ -1206,8 +1208,19 @@ def selftest(out_path):
             time.sleep(0.2)
             if bridge.hub["fps"] > 5:
                 break
-        ok = mods is not None and bridge.hub["running"] and bridge.hub["fps"] > 5
         lines.append(f"fps {bridge.hub['fps']:.1f}")
+        page = os.path.isfile(os.path.join(bridge.MFD_DIR, "mfd-live.html"))
+        wavs = len(glob.glob(os.path.join(bridge.MFD_DIR, "callouts", "*.wav")))
+        lines.append(f"mfd folder {bridge.MFD_DIR}: page {'found' if page else 'MISSING'}, {wavs} callout sounds")
+        served = False
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8799/mfd/", timeout=3) as r:
+                served = r.status == 200 and b"<html" in r.read(4096).lower()
+        except OSError as e:
+            lines.append(f"page request failed: {e}")
+        lines.append(f"MFD page served over http: {served}")
+        ok = (mods is not None and bridge.hub["running"] and bridge.hub["fps"] > 5
+              and page and wavs > 0 and served)
     finally:
         h.stop()
         lines.append("SELFTEST " + ("OK" if ok else "FAILED"))

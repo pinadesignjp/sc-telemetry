@@ -1,7 +1,8 @@
 # Builds the release package on a Windows runner:
 #   - SC Telemetry.exe, the app (PyInstaller, so users need no Python; the bridge runs inside it)
 #   - the Stream Deck plugin (.streamDeckPlugin)
-#   - one zip with those and the guides; the XL profile ships inside the plugin (the .bat files stay in the repo for developers)
+#   - one zip with those, the mfd folder (MFD pages + default callout sounds, next to the exe) and the guides;
+#     the XL profile ships inside the plugin (the .bat files stay in the repo for developers)
 # Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
 # "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
 name: Build release package
@@ -30,12 +31,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r bridge/requirements.txt pyinstaller
           pyinstaller --onefile --windowed --name "SC Telemetry" `
+            --icon bridge/app.ico --add-data "bridge/icon.png;." `
             --paths bridge --paths bridge/proto `
             --hidden-import sc_telemetry_v1_pb2 --hidden-import sc_telemetry_v1_pb2_grpc `
             --collect-submodules websockets `
             bridge/app.py
 
-      - name: Check the app starts the bridge and loads the telemetry schema
+      - name: Put the mfd folder next to the exe, as in the zip
+        shell: pwsh
+        run: Copy-Item mfd dist/mfd -Recurse
+
+      - name: Check the app starts the bridge, loads the telemetry schema, serves the MFD page and finds the sounds
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist/SC Telemetry.exe" -ArgumentList "--selftest", "selftest.txt" -PassThru
@@ -68,6 +74,9 @@ jobs:
           $out = "package/$name"
           New-Item -ItemType Directory -Force "$out" | Out-Null
           Copy-Item "dist/SC Telemetry.exe" "$out/"
+          Copy-Item dist/mfd "$out/mfd" -Recurse
+          if (-not (Test-Path "$out/mfd/mfd-live.html")) { throw "mfd page missing from the package" }
+          if ((Get-ChildItem "$out/mfd/callouts/*.wav").Count -lt 1) { throw "callout sounds missing from the package" }
           Copy-Item streamdeck/dist/*.streamDeckPlugin "$out/"
           Copy-Item README.md, TESTING.md, LICENSE, NOTICE.md, THIRD_PARTY_NOTICES.md, third-party-licenses.txt "$out/"
           Copy-Item docs "$out/docs" -Recurse -ErrorAction SilentlyContinue
