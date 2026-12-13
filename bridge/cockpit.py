@@ -5,9 +5,11 @@ Edge window of its own: kiosk fullscreen on its display, timers kept running whi
 polling), sound allowed without a click. Which screens a window shows is in the cockpit layout (bridge.py,
 cockpit-layout.json); the page asks the bridge for them.
 
-Every window has its own browser profile folder. Chrome hands a new window to an already running instance of the
-same profile (and then ignores --kiosk / the position for it), so two windows can't share one. The window "cockpit"
-keeps the folder the earlier single panel used (sc-mfd-browser), so its saved page settings stay.
+Every window has its own browser profile folder, %LOCALAPPDATA%\\SC Telemetry\\browser\\<window> (Local, not Roaming:
+browser caches shouldn't travel with a roaming Windows profile). Chrome hands a new window to an already running
+instance of the same profile (and then ignores --kiosk / the position for it), so two windows can't share one.
+Folders from before (%LOCALAPPDATA%\\sc-mfd-browser for "cockpit", sc-mfd-<window> for others) are moved there by
+migrate_profiles(), so a window keeps its saved page settings.
 
 A window is followed by its profile folder in the browser's command line, matched exactly (sc-mfd-browser must not
 match sc-mfd-browser-2), not by the process the app started: that one exits at once when Chrome hands over.
@@ -24,8 +26,9 @@ import sys
 from urllib.parse import quote
 
 IS_WINDOWS = sys.platform == "win32"
-LEGACY_PROFILE = "sc-mfd-browser"        # the first panel's profile: kept for the window "cockpit"
-PROFILE_PREFIX = "sc-mfd-"
+LEGACY_PROFILE = "sc-mfd-browser"        # the first panel's profile folder (window "cockpit"), before migrate_profiles()
+PROFILE_PREFIX = "sc-mfd-"               # other windows' folders before migrate_profiles()
+APP_FOLDER = "SC Telemetry"              # same name as the app's data folder
 WINDOW_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
 BROWSERS = [
     os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Google\Chrome\Application\chrome.exe"),
@@ -112,12 +115,40 @@ def window_url(port, window_id, adjust=False):
     return (f"http://127.0.0.1:{port}/mfd/?window={quote(window_id)}&cougars=1" + ("&adjust=1" if adjust else ""))
 
 
-def profile_name(window_id):
-    return LEGACY_PROFILE if window_id == "cockpit" else PROFILE_PREFIX + window_id
+def _local():
+    return os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+
+
+def browser_root():
+    """Where the cockpit windows' browser profiles live (the Setup's Browser folder button opens it)."""
+    return os.path.join(_local(), APP_FOLDER, "browser")
+
+
+def legacy_dir(window_id):
+    return os.path.join(_local(), LEGACY_PROFILE if window_id == "cockpit" else PROFILE_PREFIX + window_id)
 
 
 def profile_dir(window_id):
-    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), profile_name(window_id))
+    """The window's profile folder. An old folder that couldn't be moved yet (its browser was still running) is
+    used where it is, so the window keeps its settings; migrate_profiles() moves it on a later start."""
+    new, old = os.path.join(browser_root(), window_id), legacy_dir(window_id)
+    return old if not os.path.isdir(new) and os.path.isdir(old) else new
+
+
+def migrate_profiles(window_ids, log=print):
+    """Move old profile folders into browser_root(). Call before any window opens. A folder a running browser
+    still holds can't be moved: it stays in use where it is and is tried again next time."""
+    for wid in window_ids:
+        new, old = os.path.join(browser_root(), wid), legacy_dir(wid)
+        if os.path.isdir(new) or not os.path.isdir(old):
+            continue
+        try:
+            os.makedirs(browser_root(), exist_ok=True)
+            os.replace(old, new)
+            log(f"cockpit window {wid}: browser profile moved to {new}")
+        except OSError as e:
+            log(f"cockpit window {wid}: couldn't move the browser profile from {old} yet ({e.strerror or e}) - "
+                "using it where it is; close that window's browser and restart the app to move it")
 
 
 def uses_profile(cmdline, folder):
@@ -128,11 +159,13 @@ def uses_profile(cmdline, folder):
 
 
 def browser_processes():
-    """[(pid, command line)] of the main Chrome / Edge processes of any cockpit window (helpers with --type= left out)."""
+    """[(pid, command line)] of the main Chrome / Edge processes of any cockpit window, old folder names included
+    (helpers with --type= left out)."""
     if not IS_WINDOWS:
         return []
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'chrome.exe','msedge.exe' -and "
-          f"$_.CommandLine -like '*{PROFILE_PREFIX}*' -and $_.CommandLine -notlike '*--type=*' }} | "
+          f"($_.CommandLine -like '*{PROFILE_PREFIX}*' -or $_.CommandLine -like '*{APP_FOLDER}\\browser*') -and "
+          "$_.CommandLine -notlike '*--type=*' } | "
           "ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; cmd = $_.CommandLine } } | ConvertTo-Json -Compress")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,

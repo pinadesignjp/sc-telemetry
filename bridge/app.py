@@ -149,6 +149,7 @@ class App:
         self.panel_notes = {}                 # cockpit window id -> why it couldn't open, shown in the row
         self.panel_waiting = False            # waiting for the bridge to serve the page
         self._migrate_panel_display()
+        cockpit.migrate_profiles([w["id"] for w in self.layout_windows()[0]], log=self._log_line)
         self.ffb = ffb.FfbRunner(self._game_up, log=self._log_line, log_path=os.path.join(self.store.dir, "ffb.log"))
         bridge.log_sinks.append(self._on_log)
 
@@ -847,6 +848,7 @@ class PanelSetup:
         flat_button(row, "Add window...", lambda: AddWindow(self), fs).pack(side="left")
         flat_button(row, "Identify", self.identify, fs).pack(side="left", padx=6)
         tk.Label(row, text="shows each display's number on it for 3 s", font=fs, fg=DIM, bg=BG).pack(side="left")
+        flat_button(row, "Browser folder", self.open_browser_folder, fs).pack(side="right")
         self.note = tk.Label(w, text="", font=fs, fg=DIM, bg=BG, justify="left", wraplength=560)
         self.note.pack(anchor="w", padx=14, pady=(8, 0))
 
@@ -952,6 +954,11 @@ class PanelSetup:
         self.app._log_line(f"cockpit window {wid} removed")
         self.say(f"{wid} removed.")
         self.build_rows()
+
+    def open_browser_folder(self):
+        """The windows' browser profiles (one folder per window): safe to delete while the windows are closed."""
+        os.makedirs(cockpit.browser_root(), exist_ok=True)
+        winsys.open_path(cockpit.browser_root())
 
     def save_autostart(self):
         self.app.store.settings["panel_autostart"] = bool(self.autostart.get())

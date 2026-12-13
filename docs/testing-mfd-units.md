@@ -1,0 +1,37 @@
+# Testing MFDs with their own screens (WinWing, MOZA and others)
+
+For testers with MFD units that have their own displays (for example WinWing or MOZA F-18-style MFDs). The hub has only been tested with Thrustmaster Cougar MFDs over a separate screen, so everything below is unverified on your hardware. Nothing here presses keys in the game: use DEMO.
+
+## Before you start
+- SC Telemetry Hub running, DEMO pressed (made-up flight data, no game needed).
+- Each MFD's screen set up as a normal Windows display (Windows Settings → System → Display shows it).
+- Chrome or Edge installed.
+
+## 1. Does the browser see the unit?
+1. Open a Gamepad API tester page in Chrome (for example https://hardwaretester.com/gamepad).
+2. Press a button on each MFD.
+- **Send back:** the name / id shown for each unit (e.g. "… (Vendor: xxxx Product: xxxx)"), the number of buttons it reports, and whether **two of your units show the same id**.
+
+## 2. One window per MFD
+1. In the hub: Cockpit windows → **Setup** → **Add window…**: a name (e.g. `left`), the MFD's display, "One MFD: systems". Add a second one (e.g. `right`, the other MFD's display, "One MFD: flight").
+2. **Open** on the Cockpit windows row (or tick "Open the cockpit windows with START / DEMO" and press DEMO).
+- **Send back:** did each window open full screen on the right MFD display? Any window on the wrong screen, or not opening (the row says why)?
+
+## 3. Adjust: place the screen, link the unit, teach the buttons
+1. Setup → **Adjust** on one window. Click the window once (keyboard focus).
+2. Drag / arrow keys / mouse wheel until the square sits in the visible area of the MFD; the rings show where the button labels will land. `[ ]` changes the spacing of the 5 buttons on each side, `, .` moves them in / out from the edge.
+3. Press any button on **that** MFD: it's linked. Because it isn't a Cougar, teaching starts: press the button under the **flashing ring**, 20 times, clockwise from the top-left.
+4. **Enter** saves (Esc cancels).
+5. Same for the other window.
+- **Send back:** did linking and all 20 presses work? Did any button not register, or register twice? Could the rings be lined up with the real buttons? The final values shown on the screen (size, OSB inset, spread): they can become the defaults for your model.
+
+## 4. Use it
+1. Press the top-row buttons on each MFD: the page should change on **that** MFD only.
+2. Click a window that isn't the panel, then press MFD buttons again (input while the panel isn't focused).
+3. Unplug and replug one MFD, then press its buttons.
+- **Send back:** anything that reacted on the wrong MFD, didn't react while unfocused, or stopped working after replugging (especially with two identical units).
+
+## Where things are (for reports)
+- Layout: `%APPDATA%\SC Telemetry\cockpit-layout.json` (please attach it).
+- Log: the app's **Full log** button.
+- Browser profiles: Setup → **Browser folder** (safe to delete while the windows are closed).
