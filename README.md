@@ -1,57 +1,74 @@
-# SC Telemetry
+# SC Telemetry Hub
 
-Live Star Citizen telemetry on an Elgato Stream Deck. Keys show your ship and character state
-(altitude, vertical speed, gear, lights, IFCS modes, fuel, oxygen, food & water…) and can press
-game actions, with a single **Alerts** key that tells you when something needs attention.
+<img src="assets/sc-telemetry-hub-icon-1024.png" alt="" width="96" align="right">
 
-![SC Telemetry on a Stream Deck XL during a flight](docs/images/deck.jpg)
+A local hub for Star Citizen's live telemetry. It reads what your ship and character are doing and turns it
+into a cockpit around you: **voice callouts** on approach, **MFD screens** for real or home-built MFD panels,
+live **Stream Deck** keys, and **force feedback** for your stick — each one optional, all from one app.
 
-> **Early fan project — free and open source (MIT), no warranty.** Expect rough edges; bugs and ideas go
-> to [GitHub Issues](https://github.com/pinadesignjp/sc-telemetry/issues) (see [TESTING.md](TESTING.md) for
-> what helps). Not affiliated with Cloud Imperium Games or Elgato.
+![Thrustmaster Cougar MFDs on a 12.5" display, next to a Stream Deck XL, during a landing](docs/images/hero.jpg)
+
+> **Early fan project — free and open source (GPL-3.0-or-later), no warranty.** Expect rough edges; bugs
+> and ideas go to [GitHub Issues](https://github.com/pinadesignjp/sc-telemetry/issues) (see
+> [TESTING.md](TESTING.md) for what helps). Not affiliated with Cloud Imperium Games, Elgato, Thrustmaster,
+> MOZA or WinWing.
 >
-> **Built with AI assistance.** The code was written with the help of Claude (Anthropic); design,
-> decisions and testing on real hardware (Stream Deck XL, Star Citizen LIVE 4.x) are the author's.
+> **Built with AI assistance.** The code was written with the help of Claude (Anthropic); design, decisions
+> and testing on real hardware (Thrustmaster Cougar MFDs, Stream Deck XL, MOZA AB6, Star Citizen LIVE 4.x)
+> are the author's.
+
+## What it does
+
+| Module | What you get | You need |
+|---|---|---|
+| **Voice** | Height callouts on approach (500 … 10 m above the gear), **SINK RATE** and **CHECK GEAR** warnings — your own sounds if you like | nothing extra |
+| **[Cockpit MFDs](#cockpit-mfds)** | Square MFD pages (flight, landing, ground under track, systems, IFCS, vitals) on any display, driven by real MFD buttons, a mouse or touch | Chrome or Edge; optionally MFD button units |
+| **[Stream Deck](docs/stream-deck.md)** | Keys that show live values (altitude, V/S, gear, fuel, oxygen…) and press game actions; automatic flight / on foot / turret pages | an Elgato Stream Deck, Stream Deck app 7.1+ |
+| **[Force feedback](#force-feedback)** | Starts and stops a force feedback script for your stick together with the game | a MOZA base and an FFB script (e.g. SC-FFB) |
 
 ## How it works
 
 ```
-Star Citizen ──(local telemetry, 127.0.0.1:2942)──▶ SC Telemetry bridge ──▶ Stream Deck plugin ──▶ your keys
-                                                          ▲                                       │
-                                                          └──────── key presses ◀──────────────────┘
+                                          ┌─▶ voice: callouts and warnings
+Star Citizen ──(local telemetry)──▶ hub ──┼─▶ cockpit MFD windows ──┐
+                                          ├─▶ Stream Deck plugin ───┤
+                                          └─▶ force feedback script │
+                                    ◀────── MFD / deck key presses ─┘
 ```
 
-- **The app** (`SC Telemetry.exe`) runs the bridge: it reads the game's telemetry, decides what every key
-  shows and presses keyboard keys into Star Citizen when you press a deck key — **only while Star
-  Citizen is the window in front**.
-- **The plugin** adds one action to the Stream Deck app: **SC Key**. Every key on the deck is an SC Key
-  with its own settings. Without the app running, the keys stay dark.
+- **The app** (`SC Telemetry.exe`) is the hub: it reads the game's telemetry once, works out height above
+  the gear, flight mode and warnings, speaks the callouts, serves the MFD pages and the Stream Deck, and
+  presses keyboard keys into Star Citizen when you press an MFD or deck button — **only while Star Citizen
+  is the window in front**.
+- Each module is optional. The app alone already gives you the voice callouts.
 - Everything stays on your PC. Nothing is sent anywhere.
 
 ## What you need
 
 - Windows 10 or 11
-- An Elgato Stream Deck (the bundled profile is for the **XL**, 32 keys; the plugin works on any model)
-- **Stream Deck app 7.1 or newer**
-- Star Citizen **LIVE 4.x**, with telemetry switched on (step 3)
+- Star Citizen **LIVE 4.x**, with telemetry switched on (install step 3)
+- For the modules: see the table above
 
 ## Install
 
 ### 1. Get the package
 Download the latest **SC-Telemetry-….zip** from this repo's **Releases** page and unzip it somewhere
-permanent, e.g. `Documents\SC-Telemetry`. Inside: **`SC Telemetry.exe`**, the Stream Deck plugin (with
-the SC Telemetry XL profile inside it) and these guides.
+permanent, e.g. `Documents\SC-Telemetry`. Inside: **`SC Telemetry.exe`**, the Stream Deck plugin and these
+guides.
 
 ### 2. Open the app
 Double-click **`SC Telemetry.exe`**.
 
-![The SC Telemetry app](docs/images/app.png)
+![The SC Telemetry Hub app](docs/images/app.png)
 
 Windows may warn about it because it isn't code-signed ("Windows protected your PC" → **More info → Run
 anyway**). Some antivirus tools also flag freshly built Python programs; it's a false positive, but only run
 builds from this repo's Releases. The app keeps its settings, log and recordings in `%APPDATA%\SC Telemetry`.
 
 ### 3. Switch on Star Citizen's telemetry (once)
+
+<img src="docs/images/settings.png" alt="Settings with the telemetry switch" width="360" align="right">
+
 In the app: **Settings → Enable telemetry**. It sets one Windows setting for your user
 (`GRPC_CLIENT_SERVER_ENABLED=true`); nothing else changes. Then **quit the RSI Launcher completely** —
 including the tray icon — and start it again. A launcher that was already open doesn't see the change.
@@ -60,17 +77,14 @@ including the tray icon — and start it again. A launcher that was already open
 **Is Star Citizen installed somewhere else?** Set **Settings → Star Citizen folder** (the one that contains
 `LIVE`). The app only needs it to read your keyboard rebinds. PTU players: **Channel → PTU**.
 
-### 4. Install the plugin
-In the app's **Stream Deck** row: **Install plugin** (or double-click the `.streamDeckPlugin` file). The
-Stream Deck app asks to install it; you'll find **SC Telemetry → SC Key** in its action list.
-
-**Stream Deck XL:** during the install, Stream Deck also asks whether to add the **SC Telemetry XL**
-profile — **say yes**. Automatic page switching only works in that profile. Missed the prompt? Uninstall the
-plugin and install it again to get it back. (Double-clicking a `.streamDeckProfile` file doesn't do the same
-thing: that makes your own copy, which the plugin isn't allowed to switch.)
+### 4. Set up the modules you want
+- **Cockpit MFDs:** [Cockpit MFDs](#cockpit-mfds) below.
+- **Stream Deck:** **Install plugin** in the app's Stream Deck row — details in
+  [docs/stream-deck.md](docs/stream-deck.md).
+- **Force feedback:** [Force feedback](#force-feedback) below.
 
 ### 5. Try it
-Press **DEMO**: made-up flight data, the keys should move. No keys are pressed in demo mode.
+Press **DEMO**: made-up flight data, everything should move. No keys are pressed in demo mode.
 Then press **START** and start Star Citizen.
 
 ## Everyday use
@@ -84,195 +98,157 @@ The status row tells you where things are: **BRIDGE** (running / demo / stopped)
 / live) and **FRAMES** per second. The line under the buttons says what to do next.
 
 **Less clicking:** in Settings, tick **Start the bridge when the app opens**, and **Start the app with
-Windows** if you like — it then opens minimised and ready when you sign in. A desktop shortcut works too:
-right-click `SC Telemetry.exe` → *Show more options* → *Send to* → *Desktop (create shortcut)*.
+Windows** if you like — it then opens minimised and ready when you sign in. In Cockpit windows → Setup, tick
+**Open the cockpit windows with START / DEMO**.
 
 **RECORD** starts the bridge with a recording, or starts/stops one while it runs — see
 [TESTING.md](TESTING.md). **Recordings** and **Full log** open those folders/files.
 
-## Setting up keys
+## Voice
 
-Drag **SC Key** onto a key, click it, and use the settings panel at the bottom of the Stream Deck app:
+<img src="docs/images/sounds.png" alt="The Sounds list" width="300" align="right">
 
-![Settings panel for a custom-keys button](docs/images/key-settings.png)
+On an approach the hub calls out your height above the gear — 500, 400, 300, 200, 100, 50, 40, 30, 20 and
+10 m — and warns **SINK RATE** (coming down fast, close to the ground) and **CHECK GEAR** (low and slow with
+the gear up). It speaks once for every module, so two MFD windows never echo each other.
 
-| Setting | What it does |
-|---|---|
-| **Shows** | What the key displays: altitude, V/S, gear, lights, fuel, oxygen, outside temperature, gravity… or *Nothing (plain button)*, or *Alerts*. Click it to search, or pick a category |
-| **Style** | How it's drawn: big number, number + bar, both states, annunciator, arrow… (depends on what it shows) |
-| **Label** | Your own text instead of the default label. On a plain button, `A\|B` gives two lines |
-| **Tap** | Game action on a short press (search by name or category), **Custom keys…** for any key combo, or **Type a game action name…** |
-| **Hold** | Game action when held ≥ 0.45 s. With no hold action, tap fires the moment you press |
-| **Hint** | The small line at the bottom. Blank = automatic ("tap", "tap · hold"); a single space hides it |
+- **Mute / Unmute** in the app's Voice row, or the **CALLOUT** button on the flight MFD page.
+- **Sounds** lists every callout: **Play**, **Replace…** with your own WAV (16-bit PCM, 0.1–10 s; silence at
+  the start and end is trimmed) or **Reset** to the default.
 
-Copy / paste keys in the Stream Deck app to make variations quickly — settings come along.
+## Cockpit MFDs
 
-**Shows and Tap are separate.** A CRUISE key shows cruise control state; it only toggles cruise once you
-pick a Tap action for it. Matching actions for the common toggles:
+![Two Cougar MFDs on one 12.5" display: ground under track on the left, landing on the right](docs/images/mfd-pair-approach.jpg)
 
-| Shows | Tap | SC default key |
-|---|---|---|
-| Cruise control | ifcs throttle swap mode | LAlt+C |
-| Lights | lights | L |
-| Coupled / decoupled | ifcs vector decoupling toggle | C |
-| Landing gear | toggle landing system | N |
-| VTOL | vtol toggle | K |
-| Gimbals | weapon gimbals state toggle | G |
-| Power (all / engines / shields / weapons) | power toggle / … thrusters / … shields / … weapons | U / I / O / P |
-| ESP, G-safe, prox assist, speed limiter, gravity comp, stability | the matching *ifcs …* action | **none — give it a key in SC first** |
+Square MFD pages for real MFD hardware or any spare display. Each MFD screen has a page set:
 
-**Shows**, **Tap** and **Hold** open a searchable list: type part of a name (`gear`, `power`, `decoy`) or click a
-category to narrow it down. Each action shows its key in your SC setup on the right.
+- **Flight:** **FLT** switches by itself between **LAND** (height above the gear, vertical speed, gear and
+  VTOL, the SINK RATE / GEAR warnings), **ATMO** (altitude tape with ground clearance, flight path angle and
+  turn rate, speed, G load, boost) and **SPACE** — or pin one with the bottom-row buttons. **IFCS** shows and
+  toggles the flight assists; **NAV** comes up in NAV mode.
+- **Systems:** **PWR** (power systems), **WPN** (weapons, decoys, noise, gimbals), **ALRT** (the ship's
+  warning lights), **BIO** (health, oxygen, food and water with time-to-low; comes up when you stand up) and
+  **GND** (ground under track: what's under and behind you while you land — comes up on approach).
 
-Actions shown in **orange** in the Tap list have no keyboard key in your SC setup; pressing them
-gives **NOT BOUND**. Bind them in Star Citizen's keybinding options, then STOP and START the app.
+<p>
+<img src="docs/images/mfd-atmo.jpg" alt="The ATMO page: altitude tape, flight path angle, speed, G load and boost" width="58%">
+<img src="docs/images/mfd-gnd.jpg" alt="The GND page: the ground profile behind the ship and TAIL CLEAR" width="32%">
+</p>
 
-**Custom keys** — for anything not in the list (contact ATC, helmet, cargo…): choose *Custom keys…*,
-type the combo as SC's keybind files name keys (`lalt+n`, `rctrl+f5`, `np_1`…; modifiers are
-`lalt ralt lctrl rctrl lshift rshift`), and choose *tap* or a long press. The box turns red until the combo
-is valid. Custom keys are literal: if you rebind that action in SC later, update the key too.
+The buttons around the screen are the MFD's own buttons (OSBs). Press them on a real MFD unit, or click / tap
+them on screen.
 
-**Type a game action name…** saves an action by its SC name (e.g. `v_lights`). Today the bridge can only press
-actions it knows a key for; once Star Citizen 5.0's telemetry lets tools trigger game actions directly, this
-is where any action the game offers will work.
+### Setting up
+Cockpit windows → **Setup**:
 
-The bridge uses your keyboard rebinds from SC's `actionmaps.xml`, so named actions follow your binds.
-Keys are sent as physical key positions — on non-US keyboard layouts, symbol keys may not match their
-printed labels (letters, digits and F-keys are fine).
+![Cockpit windows setup](docs/images/cockpit-windows.png)
 
-## Your own icons: SC Icon
+1. **Add window…** — a name, the display it goes on (**Identify** shows each display's number), and what's on
+   it: **two MFDs side by side** (systems + flight) or **one MFD** (flight or systems).
+2. **Adjust** opens the window on its display in adjust mode:
 
-Drag **SC Icon** onto a key to show **your own two images** instead of a drawn face — e.g. a gear-up and a
-gear-down picture. Set the images in the Stream Deck app's image box above the settings (**state 1** = off,
-**state 2** = on); your own PNGs and icon packs both work. Then choose how it switches:
+   ![Adjust mode on a 1920x720 display](docs/images/adjust-mode.png)
 
-- **with a game value** — pick any on/off value (landing gear, lights, cruise, decoupled, a power system…).
-  The key shows state 2 while it's on; tick *swap* for the opposite. Without game data it keeps its last state.
-  For gear and VTOL you also choose what happens **while it moves**: keep the icon until it arrives, or show
-  where it's going — plus optional **text on it** (e.g. `MOVING`). The text uses the key's own title style
-  (font, size, colour, position — the T menu) and only shows when the key's title is empty.
-- **on each press** — for things the game doesn't report, like the helmet. The icon flips every time the
-  tap action goes through. If it ever gets out of step, **hold** the key: that flips the icon without
-  pressing anything in game.
+   - drag the squares onto your MFD bezels (arrow keys move by 1 pixel, Shift by 10; mouse wheel or + / −
+     for size; **F** fits them to the display again);
+   - **press any button on the MFD around each screen** to link that unit to it;
+   - an MFD that isn't a Thrustmaster Cougar is taught once: press the button under the flashing ring,
+     20 times, clockwise from the top-left;
+   - **[ ]** and **, .** move the button labels to match your bezel;
+   - **Enter** saves, **Esc** cancels.
+3. **Open** (or START / DEMO with the tick box on) opens every window on its display.
 
-Tap and Hold work exactly as on SC Key. Prefer live text (amber while moving, green when down)? That's
-**SC Key** with *Shows: Landing gear*.
+What works where:
 
-## Pages: flight, on foot, turret
+- **Thrustmaster Cougar MFDs over a screen** (what this was built on): one window with two MFDs on a wide
+  display, e.g. a 1920×720 panel behind both bezels.
+- **MFDs with their own screens** (WinWing, MOZA and similar): one window per MFD display. **Not tested on
+  that hardware yet** — if you have it, please try [docs/testing-mfd-units.md](docs/testing-mfd-units.md)
+  and report back.
+- **Any spare monitor**: no MFD hardware needed; click the buttons with the mouse.
 
-The plugin comes with an **SC Telemetry XL** profile with three pages — **flight**, **on foot** and
-**turret**. Installing the plugin adds it to your profiles (say yes when asked) without switching to it;
-pick it in the Stream Deck app's profile list.
+The windows are Chrome or Edge in kiosk mode, each with its own browser profile (Setup → **Browser folder**).
+MFD buttons are read while the game has focus. The layout lives in `%APPDATA%\SC Telemetry\cockpit-layout.json`.
 
-- **By hand:** the page keys in the profile (Stream Deck's own *Go to Page* / *Next Page* actions) work any time.
-- **Automatically:** the **SC Auto Page** key shows where you are (FLIGHT / ON FOOT / TURRET) and flips the
-  page when that changes — sit down as pilot, stand up or go EVA, take a turret seat. A page you pick by hand
-  stays until your situation changes again. Tap the key to turn auto paging on or off; its settings say which
-  page belongs to which situation.
-- Auto paging only works in the **SC Telemetry XL** profile that came with the plugin (Stream Deck only lets a
-  plugin switch its own profiles) and only on a deck where an Auto Page key is showing — so keep one on every
-  page. On a different profile (Discord, OBS…) nothing ever pulls you back.
-- **Other Stream Deck models** (MK.2, Mini, Neo, +, Studio…): all keys work, but there's no bundled
-  layout yet, so no auto paging. The Auto Page key still shows where you are, with **MANUAL** at the bottom;
-  switch pages with Stream Deck's own page keys. **A three-page layout for your model is very welcome** —
-  export it from the Stream Deck app and open an issue, and it can ship with the plugin so auto paging works
-  on your deck too.
-- **DEMO** mode walks through all three situations every two minutes (a landing as pilot, 30 s on foot,
-  30 s in a turret), so you can watch it switch without the game.
+## Force feedback
 
-## The Alerts key
+The app can start a force feedback script for a MOZA stick base whenever the game is connected, and stop it
+again: Force feedback → **Setup** → the script's folder, script name, Python command and extra arguments, and
+**Start force feedback with START**. Tick **End the script on STOP / quit and when the game closes** for
+scripts that keep running on their own, such as **[SC-FFB](https://github.com/Subs-Curated-Bindings/SC-FFB)**
+by Subliminal. MOZA Cockpit must be running for the base to produce force. The script is a separate project
+with its own licence and setup; the hub only starts and stops it.
 
-<img src="docs/images/alert-bridge-offline.png" alt="Alerts key showing BRIDGE OFFLINE" width="100" align="right">
+## Stream Deck
 
-Telemetry keys go dark when there's nothing to show. One key set to **Shows: Alerts** tells you why,
-and anything else that needs attention — one message at a time, most important first:
+![The SC Telemetry XL profile on a Stream Deck XL](docs/images/deck-xl.jpg)
 
-| Alerts key | Meaning / what to do |
-|---|---|
-| **BRIDGE OFFLINE** | The app isn't running, or is stopped → open SC Telemetry and press START |
-| **UPDATE BRIDGE** | Plugin is newer than the app → use the app and plugin from the same release |
-| **NO GAME** | App running, game not answering → SC not started, or telemetry not switched on (step 3, and restart the launcher) |
-| **SPAWN IN** | Game connected; telemetry only starts once you're spawned |
-| **SC NOT IN FRONT** | A key press was refused because Star Citizen wasn't the active window (click into the game) |
-| **NOT BOUND** | That action has no keyboard key in SC → bind it in SC, or use Custom keys |
-| **BAD KEYS** | A custom key combo the bridge can't read |
-| **TEST MODE** | DEMO (or replay) mode: presses are only logged |
-| **SINK RATE** | Descending fast close to the ground |
-| **LOW OXYGEN / LOW HEALTH / LOW FUEL** | Below 25 % (oxygen, health) or 10 % (hydrogen) |
+Live keys for altitude, vertical speed, gear, lights, IFCS modes, fuel, oxygen, food and water and more, plus
+an **Alerts** key that tells you when something needs attention, and automatic **flight / on foot / turret**
+pages on the Stream Deck XL. Setting up keys, your own icons, pages, the Alerts key and the bundled XL profile:
+**[docs/stream-deck.md](docs/stream-deck.md)**.
 
-The pressed key itself flashes white when the press went through, red when it didn't.
+## Known limits (LIVE 4.x)
 
-## The SC Telemetry XL profile
+- No quantum spool / jump state, no quantum fuel, no power levels (only on/off), no pitch / roll, no radar
+  contacts, no salvage / mining / turret modes, no helmet state in the telemetry. Pages and keys never fake
+  data: missing values show "—".
+- Key presses go to Star Citizen only while it's the foreground window.
+- Automatic Stream Deck page switching needs the bundled profile, so for now only on the Stream Deck XL.
+- MFD units with their own screens are untested (see above).
 
-Installed with the plugin (Stream Deck XL). It's a starting point: change, add and move keys as you like.
-The bottom row is the same on every page: **ALERTS** on the left, then **AUTO PAGE** and the page keys
-(**TURRET · GND · FLT**).
+## Updating
 
-**Page 1 — FLIGHT**
-
-| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|---|---|---|---|---|---|---|---|---|
-| **1** | ALT | HEADING | G | STAB ⚑ | COUPLED | NAV/SCM | GEAR | GEAR |
-| **2** | V/S arrow | V/S | SPEED | G-COMP ⚑ | SPD LIM ⚑ | · | VTOL | LIGHTS |
-| **3** | QT FUEL | HYDROGEN | BOOST | · | CRUISE | · | HELMET ✎ | ATC ✎ |
-
-**Page 2 — ON FOOT:** outside temperature, breathable air, pressure, oxygen, body temperature, health,
-heart rate, food + water, HELMET ✎.
-**Page 3 — TURRET:** light amplification — plenty of room for your own turret keys.
-
-⚑ unbound in SC by default — bind it in SC or the key reports NOT BOUND.
-✎ custom keys (`lalt+h`, `lalt+n`) from the author's own setup — check your binds and edit the key.
-QT FUEL shows "— —" on LIVE 4.x: the game doesn't send quantum fuel there yet.
+Download the new release zip, close the app, replace the folder, open the new `SC Telemetry.exe` and press
+**Install plugin** again if you use a Stream Deck. Your settings, sounds, cockpit windows and Stream Deck keys
+stay. **Always use the app and plugin from the same release.**
+If you used *Start the app with Windows* and moved the folder, untick and tick it again in Settings.
 
 ## Credits
 
 - **Telemetry schema:** `bridge/proto/sc_telemetry_v1.proto` comes from SpartanWolf723's unofficial research
   into Star Citizen's gRPC telemetry: [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api).
   This project wouldn't exist without it — thank you.
-- Star Citizen is a trademark of Cloud Imperium Games; Stream Deck is a trademark of Elgato. Game data and
-  names belong to their owners. Cloud Imperium Games hasn't published rules for the telemetry yet; if they
-  object to tools like this one, it comes down.
+- **Force feedback:** [SC-FFB](https://github.com/Subs-Curated-Bindings/SC-FFB) by Subliminal, which the
+  hub can start for you.
+- Star Citizen is a trademark of Cloud Imperium Games; Stream Deck is a trademark of Elgato; Thrustmaster
+  and Cougar are trademarks of Guillemot Corporation; MOZA, WinWing and other hardware names belong to their
+  owners. Game data and names belong to their owners. Cloud Imperium Games hasn't published rules for the
+  telemetry yet; if they object to tools like this one, it comes down.
 
 ## Licence
 
-The code is **MIT** licensed — see [LICENSE](LICENSE). Not covered by it (details in [NOTICE.md](NOTICE.md)): the telemetry schema in
-`bridge/proto/` (SpartanWolf723's work, see Credits), the photo `docs/images/deck.jpg` (© pinadesign, all
-rights reserved — the other screenshots are CC BY 4.0) and the pinadesign name. Bundled third-party software
-keeps its own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the full texts in the release zip.
-Voice clips are not covered by the MIT licence; see NOTICE.md.
+**SC Telemetry Hub by pinadesign** is free software under the **GNU General Public License, version 3 or any
+later version** (GPL-3.0-or-later) — see [LICENSE](LICENSE). You may use, share, change and even sell it, as
+long as you pass on the source under the same licence and keep the attribution: the additional terms in
+LICENSE ask modified versions to keep "SC Telemetry Hub by pinadesign" with a link to
+[pinadesign.jp](https://pinadesign.jp) in their Info screen and README, to mark themselves as modified, and
+not to use the pinadesign name.
 
-## Known limits (LIVE 4.x)
+Not covered by the GPL (details in [NOTICE.md](NOTICE.md)): the telemetry schema in `bridge/proto/`
+(SpartanWolf723's work), the voice clips, the photos (© pinadesign, all rights reserved — the screenshots are
+CC BY 4.0), the icon artwork and the pinadesign name. Bundled third-party software keeps its own licences:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the full texts in the release zip.
+Releases up to v0.6.0 were MIT licensed and stay so.
 
-- No quantum spool / jump state, no quantum fuel, no salvage/mining/turret modes, no helmet state in the
-  telemetry. Keys never fake data: missing values show "— —".
-- Key presses go to Star Citizen only while it's the foreground window.
-- Automatic page switching needs the bundled profile, so for now only on the Stream Deck XL (see
-  [Pages](#pages-flight-on-foot-turret)).
-
-## Updating
-
-Download the new release zip, close the app, replace the folder, open the new `SC Telemetry.exe` and press
-**Install plugin** again. Your keys and their settings stay — they live in the Stream Deck app — and so do
-the app's settings. **Always use the app and plugin from the same release.**
-If you used *Start the app with Windows* and moved the folder, untick and tick it again in Settings.
-- **Edited the SC Telemetry XL profile?** Export a copy from the Stream Deck app before updating, in case a
-  plugin update brings back the original.
-- **Coming from 0.5 on an XL:** the old one-page starter you imported is a normal profile of yours — keep it or
-  delete it. Auto paging uses the new **SC Telemetry XL** profile.
+**Contributing:** contributions are welcome under the same licence. By sending one you also allow
+pinadesign to use it in pinadesign's own products under other terms.
 
 ## Running from source (developers)
 
-- **App and bridge:** Python 3.10+ with tkinter (the python.org installer has it). `pip install -r
-  bridge\requirements.txt`, then `py bridge\app.py` for the app. The bridge also runs on its own without a
+- **App and hub:** Python 3.10+ with tkinter (the python.org installer has it). `pip install -r
+  bridge\requirements.txt`, then `py bridge\app.py` for the app. The hub also runs on its own without a
   window: `py bridge\bridge.py --help` (`--fake`, `--dry-run`, `--record FILE`, `--replay FILE`, `--sc-dir`,
-  `--channel PTU`…). The `.bat` files in the repo (`bridge\start-bridge.bat`, `start-bridge-demo.bat`,
-  `record-session.bat`, `enable-telemetry.bat`, `disable-telemetry.bat`) still work for that; the release zip
-  doesn't include them.
+  `--channel PTU`, `--no-voice`…). It serves the MFD pages at `http://127.0.0.1:8765/mfd/` (`?window=<name>`,
+  `&adjust=1`). The `.bat` files in the repo still work for that; the release zip doesn't include them.
+- **MFD pages:** `mfd\mfd-live.html` (one file, no build step); the cockpit layout format is described in
+  `bridge\bridge.py` (`DEFAULT_LAYOUT`, `clean_screen`), the windows in `bridge\cockpit.py`.
 - **Plugin:** Node.js 24. In `streamdeck\`: `npm ci`, then `npm run pack` → `streamdeck\dist\*.streamDeckPlugin`.
   The plugin is a thin client; key faces and logic live in `bridge\faces.py` and `bridge\deck.py`
   (protocol notes at the top of `deck.py`).
 - **Images** for this README live in `docs/images/` and are copied into the release zip.
-- **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and the plugin on Windows and attaches
-  the release zip to a Release. *Run workflow* on the Actions tab builds the same zip without releasing.
-- `bridge\proto\` holds the telemetry schema (from [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api), see Credits) and the Python files
-  generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.
+- **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and
+  the plugin on Windows and attaches the release zip to a Release. *Run workflow* on the Actions tab builds
+  the same zip without releasing.
+- `bridge\proto\` holds the telemetry schema (from [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api),
+  see Credits) and the Python files generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.

@@ -8,7 +8,7 @@ import streamDeck, { SingletonAction } from "@elgato/streamdeck";
 
 const BRIDGE_URL = "ws://127.0.0.1:8765";
 const PROTO = 3;
-const PLUGIN_VERSION = "0.6.0";
+const PLUGIN_VERSION = "0.7.0";
 const RETRY_MS = 2000;
 
 const log = streamDeck.logger;

@@ -1,7 +1,10 @@
 # Testing and reporting problems
 
-This is an early build: the most useful thing you can do is **play normally** with the deck next to you
-and report what was wrong, missing or hard to read.
+This is an early build: the most useful thing you can do is **play normally** with the deck and MFDs next
+to you and report what was wrong, missing or hard to read.
+
+**Have MFDs with their own screens (WinWing, MOZA or similar)?** They're untested — please go through
+[docs/testing-mfd-units.md](docs/testing-mfd-units.md).
 
 ## First run checklist
 
@@ -20,6 +23,8 @@ and report what was wrong, missing or hard to read.
 - On foot / EVA: oxygen, health, food & water.
 - Other ships, other seats (co-pilot, turret, remote turret) — what shows, what goes dark?
 - Auto paging (XL): sit down, stand up, take a turret seat — does the deck follow? Wrong page anywhere?
+- Voice: approach and land — do the height callouts match? Any SINK RATE / CHECK GEAR when there shouldn't be?
+- Cockpit MFDs: do the pages switch by themselves at the right moments (LAND on approach, GND, BIO on foot)?
 - A key or style you wish existed.
 
 ## Recording a session (very helpful)
@@ -38,6 +43,7 @@ named `session-<date>-<time>.jsonl`). We can replay a recording exactly as it ha
 Open a [GitHub Issue](https://github.com/pinadesignjp/sc-telemetry/issues) with:
 
 - **Versions:** the app shows its version top right; plugin version is in Stream Deck app → Preferences → Plugins.
+- **Cockpit windows:** `%APPDATA%\SC Telemetry\cockpit-layout.json` if the problem is about the MFD screens.
 - **What you did, what you expected, what happened.** A phone photo of the deck says a lot.
 - **The log** around the problem: **Full log** in the app opens `app.log` (copy the part around the problem).
 - **Your keyboard layout** if a key press did the wrong thing (US, JP, DE, FR…).
