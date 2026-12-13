@@ -1,24 +1,32 @@
-"""The cockpit panel for the app: which displays there are, and opening / closing the panel on one of them.
+"""The cockpit windows for the app: which displays there are, and opening / closing a panel window on one of them.
 
-The panel is the MFD page the bridge serves (http://127.0.0.1:<port>/mfd/), opened in a Chrome / Edge window
-of its own: a separate browser profile (so its flags apply even with your normal Chrome open), kiosk
-fullscreen on the chosen display, timers kept running while the game has focus (Cougar polling), sound
-allowed without a click. Same flags the start-cockpit.ps1 launcher used.
+A cockpit window is the MFD page the bridge serves (http://127.0.0.1:<port>/mfd/?window=<id>), opened in a Chrome /
+Edge window of its own: kiosk fullscreen on its display, timers kept running while the game has focus (MFD button
+polling), sound allowed without a click. Which screens a window shows is in the cockpit layout (bridge.py,
+cockpit-layout.json); the page asks the bridge for them.
 
-Chrome hands a new window to an already running instance of the same profile and the started process exits at
-once, so the panel is followed by its profile name in the process command line (as the launcher scripts did),
-not by the process the app started.
+Every window has its own browser profile folder. Chrome hands a new window to an already running instance of the
+same profile (and then ignores --kiosk / the position for it), so two windows can't share one. The window "cockpit"
+keeps the folder the earlier single panel used (sc-mfd-browser), so its saved page settings stay.
+
+A window is followed by its profile folder in the browser's command line, matched exactly (sc-mfd-browser must not
+match sc-mfd-browser-2), not by the process the app started: that one exits at once when Chrome hands over.
 
 Displays are remembered by Windows' device name (\\\\.\\DISPLAY3). That name can change when a cable moves to
 another port or after some driver updates; if the saved one is gone, find_display() falls back to a display of
 the saved size and says so, and to nothing rather than a wrong guess.
 """
+import json
 import os
+import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 IS_WINDOWS = sys.platform == "win32"
-PROFILE_NAME = "sc-mfd-browser"          # same profile folder as the launcher: the panel keeps its settings
+LEGACY_PROFILE = "sc-mfd-browser"        # the first panel's profile: kept for the window "cockpit"
+PROFILE_PREFIX = "sc-mfd-"
+WINDOW_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
 BROWSERS = [
     os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Google\Chrome\Application\chrome.exe"),
     os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Google\Chrome\Application\chrome.exe"),
@@ -65,6 +73,11 @@ def describe(d):
     return f"{d['n']}: {d['w']}×{d['h']} at {d['x']},{d['y']}" + ("  (main)" if d["primary"] else "")
 
 
+def display_ref(d):
+    """What the layout file keeps of a display: its device name, and its size as a fallback."""
+    return {"device": d["id"], "w": d["w"], "h": d["h"]}
+
+
 def find_display(displays, saved_id, saved_size=None):
     """The saved display, or one of the saved size, or None. Returns (display, note)."""
     for d in displays:
@@ -79,6 +92,13 @@ def find_display(displays, saved_id, saved_size=None):
     return None, (f"saved display {saved_id} not found - pick one in Setup" if saved_id else "no display chosen - see Setup")
 
 
+def window_display(displays, win):
+    """find_display() for a layout window's "display" entry."""
+    ref = win.get("display") if isinstance(win.get("display"), dict) else {}
+    size = [ref["w"], ref["h"]] if isinstance(ref.get("w"), int) and isinstance(ref.get("h"), int) else None
+    return find_display(displays, ref.get("device") or "", size)
+
+
 def find_browser():
     for path in BROWSERS:
         if path and os.path.isfile(path):
@@ -86,27 +106,47 @@ def find_browser():
     return None
 
 
-def panel_url(port, cougars=True):
-    return f"http://127.0.0.1:{port}/mfd/" + ("?cougars=1" if cougars else "")
+def window_url(port, window_id, adjust=False):
+    """The page for one cockpit window. The app's windows always read their claimed MFD units (cougars=1);
+    a page opened by hand (a test tab, a tablet) doesn't unless asked."""
+    return (f"http://127.0.0.1:{port}/mfd/?window={quote(window_id)}&cougars=1" + ("&adjust=1" if adjust else ""))
 
 
-def profile_dir():
-    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), PROFILE_NAME)
+def profile_name(window_id):
+    return LEGACY_PROFILE if window_id == "cockpit" else PROFILE_PREFIX + window_id
 
 
-def panel_pids():
-    """Main browser processes running the panel profile (Windows; helpers with --type= are left out)."""
+def profile_dir(window_id):
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), profile_name(window_id))
+
+
+def uses_profile(cmdline, folder):
+    """Is this browser command line running exactly this profile folder? (Quoted or not; case-insensitive,
+    as Windows paths are.) sc-mfd-browser must not match sc-mfd-browser-2."""
+    pat = r'--user-data-dir="?' + re.escape(folder) + r'"?(?=\s|$)'
+    return re.search(pat, cmdline or "", re.IGNORECASE) is not None
+
+
+def browser_processes():
+    """[(pid, command line)] of the main Chrome / Edge processes of any cockpit window (helpers with --type= left out)."""
     if not IS_WINDOWS:
         return []
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'chrome.exe','msedge.exe' -and "
-          f"$_.CommandLine -like '*{PROFILE_NAME}*' -and $_.CommandLine -notlike '*--type=*' }} | "
-          "ForEach-Object { $_.ProcessId }")
+          f"$_.CommandLine -like '*{PROFILE_PREFIX}*' -and $_.CommandLine -notlike '*--type=*' }} | "
+          "ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; cmd = $_.CommandLine } } | ConvertTo-Json -Compress")
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                            text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
+        data = json.loads(r.stdout) if r.stdout.strip() else []
+    except (OSError, subprocess.SubprocessError, ValueError):
         return []
-    return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+    if isinstance(data, dict):                     # one process: PowerShell gives an object, not a list
+        data = [data]
+    return [(int(x["pid"]), x.get("cmd") or "") for x in data if isinstance(x, dict) and str(x.get("pid", "")).isdigit()]
+
+
+def profile_pids(folder, procs=None):
+    return [pid for pid, cmd in (browser_processes() if procs is None else procs) if uses_profile(cmd, folder)]
 
 
 def pid_alive(pid):
@@ -130,61 +170,67 @@ def pid_alive(pid):
         k.CloseHandle(h)
 
 
-def browser_args(browser, url, display):
-    return [browser, f"--user-data-dir={profile_dir()}", f"--app={url}",
+def browser_args(browser, url, display, folder):
+    return [browser, f"--user-data-dir={folder}", f"--app={url}",
             f"--window-position={display['x']},{display['y']}", f"--window-size={display['w']},{display['h']}",
             "--kiosk", "--no-first-run", "--no-default-browser-check",
-            "--disable-background-timer-throttling",          # keep polling the Cougars while SC has focus
+            "--disable-background-timer-throttling",          # keep polling the MFD buttons while SC has focus
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
             "--autoplay-policy=no-user-gesture-required"]
 
 
-class Panel:
-    """One kiosk panel window that this app opened."""
+def kill(pids):
+    for pid in pids:
+        if IS_WINDOWS:                                       # the browser's helper processes go with it
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
 
-    def __init__(self, log=print):
+
+class Panel:
+    """One cockpit window that this app opened (one browser profile)."""
+
+    def __init__(self, window_id, log=print):
+        self.id = window_id
+        self.folder = profile_dir(window_id)
         self.log = log
-        self.pid = None                   # the browser process that shows the panel (not always the one started)
+        self.pid = None                   # the browser process that shows the window (not always the one started)
 
     @property
     def open(self):
         return pid_alive(self.pid)
 
     def show(self, url, display):
-        """Open the panel. Returns an error text, or None."""
+        """Open the window. Returns an error text, or None."""
         if self.open:
             return None
         browser = find_browser()
         if not browser:
             return "Chrome / Edge not found"
         try:
-            proc = subprocess.Popen(browser_args(browser, url, display))
+            proc = subprocess.Popen(browser_args(browser, url, display, self.folder))
         except OSError as e:
             return f"couldn't start the browser: {e}"
-        try:                                                 # still running after 3 s = it's the panel itself
+        try:                                                 # still running after 3 s = it's the window itself
             proc.wait(3)
         except subprocess.TimeoutExpired:
             self.pid = proc.pid
         else:                                                # handed over to a running instance: find that one
-            pids = panel_pids()
+            pids = profile_pids(self.folder)
             self.pid = pids[0] if pids else None
             if not self.pid:
                 return "the browser closed again straight away"
-        self.log(f"cockpit panel opened on display {describe(display)} ({url})")
+        self.log(f"cockpit window {self.id} opened on display {describe(display)}")
         return None
 
-    def close(self):
-        """Close the panel: our process and any other browser running the panel profile (as stop-cockpit did)."""
-        pids = {p for p in [self.pid] + panel_pids() if pid_alive(p)}
-        for pid in pids:
-            if IS_WINDOWS:                                   # the browser's helper processes go with it
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                try:
-                    os.kill(pid, 15)
-                except OSError:
-                    pass
+    def close(self, procs=None):
+        """Close this window: our process and any other browser running exactly this profile."""
+        pids = {p for p in [self.pid] + profile_pids(self.folder, procs) if pid_alive(p)}
+        kill(pids)
         self.pid = None
         if pids:
-            self.log("cockpit panel closed")
+            self.log(f"cockpit window {self.id} closed")

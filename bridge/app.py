@@ -20,7 +20,7 @@ import time
 import webbrowser
 import tkinter as tk
 import urllib.request
-from tkinter import filedialog, font as tkfont
+from tkinter import filedialog, messagebox, font as tkfont
 
 import audio
 import bridge
@@ -50,9 +50,10 @@ TEXT, LABEL, DIM, OFF = "#e6efe8", "#9fb8a4", "#6a7c6f", "#3a463c"
 GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
 
 DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False,
-                    # cockpit panel: display (Windows device name + size as a fallback), open with START / DEMO,
-                    # read the Cougar MFD buttons
-                    "panel_display": "", "panel_size": None, "panel_autostart": False, "panel_cougars": True,
+                    # cockpit windows: open with START / DEMO. Which windows, displays and screens: the cockpit
+                    # layout (bridge.py). panel_display / panel_size: the single panel's display before windows
+                    # existed, moved into the layout once (App._migrate_panel_display)
+                    "panel_display": "", "panel_size": None, "panel_autostart": False,
                     # force feedback script (empty folder = the starcitizen-moza-ffb folder next to this one)
                     # ffb_stop_mode: "leave" = a running script finishes its session by itself (gear_ffb.py);
                     # "end" = STOP / quit / game gone ends it (scripts that never exit on their own, e.g. SC-FFB)
@@ -144,9 +145,10 @@ class App:
         self.lines = queue.Queue()
         self.hub = hubmod.Hub()
         self.busy = False                     # a stop/start is happening on a helper thread
-        self.panel = cockpit.Panel(log=self._log_line)
-        self.panel_note = ""                  # why the panel couldn't open, shown in its row
+        self.panels = {}                      # cockpit window id -> cockpit.Panel (its browser window)
+        self.panel_notes = {}                 # cockpit window id -> why it couldn't open, shown in the row
         self.panel_waiting = False            # waiting for the bridge to serve the page
+        self._migrate_panel_display()
         self.ffb = ffb.FfbRunner(self._game_up, log=self._log_line, log_path=os.path.join(self.store.dir, "ffb.log"))
         bridge.log_sinks.append(self._on_log)
 
@@ -262,7 +264,7 @@ class App:
         self.panel_light.pack(side="left", padx=(10, 8), pady=10)
         text = tk.Frame(panel_row, bg=PANEL)
         text.pack(side="left", fill="x", expand=True, pady=6)
-        tk.Label(text, text="Cockpit panel", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        tk.Label(text, text="Cockpit windows", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
         self.panel_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
                                     wraplength=300)
         self.panel_state.pack(anchor="w")
@@ -369,7 +371,7 @@ class App:
         self._panel_with_start()
 
     def stop(self):
-        threading.Thread(target=self.panel.close, daemon=True).start()   # finding the browser takes a moment
+        threading.Thread(target=self.close_panels, daemon=True).start()   # finding the browsers takes a moment
         self.ffb.stop()                                    # "leave": the script finishes by itself; "end": ended now
         self._restart(None)
 
@@ -405,48 +407,109 @@ class App:
         else:
             self.start_ffb()
 
-    # ---------------------------------------------------------------- cockpit panel
+    # ---------------------------------------------------------------- cockpit windows
+    def _migrate_panel_display(self):
+        """Before cockpit windows existed, the single panel's display was an app setting. It becomes the display
+        of the layout's "cockpit" window (once), so an existing setup keeps opening where it did."""
+        s = self.store.settings
+        if not s.get("panel_display"):
+            return
+        size = s.get("panel_size")
+
+        def change(layout):
+            win = next((w for w in layout["windows"] if isinstance(w, dict) and w.get("id") == "cockpit"), None)
+            if win is not None and not win.get("display"):
+                win["display"] = {"device": s["panel_display"], **({"w": size[0], "h": size[1]} if size else {})}
+        err = bridge.update_layout(change)
+        if err:
+            self._log_line(f"cockpit: couldn't move the panel's display into the layout: {err}")
+            return
+        s.update(panel_display="", panel_size=None)
+        try:
+            self.store.save()
+        except OSError:
+            pass
+        self._log_line("cockpit: the panel's display is now the \"cockpit\" window's display (cockpit-layout.json)")
+
+    def layout_windows(self):
+        """(windows, problem) from the cockpit layout; only windows with a usable id."""
+        layout, problem = bridge.load_layout()
+        wins = [w for w in layout["windows"] if isinstance(w, dict) and cockpit.WINDOW_ID.match(str(w.get("id", "")))]
+        return wins, problem
+
+    def panel_for(self, wid):
+        if wid not in self.panels:
+            self.panels[wid] = cockpit.Panel(wid, log=self._log_line)
+        return self.panels[wid]
+
+    def open_ids(self):
+        return [wid for wid, p in self.panels.items() if p.open]
+
     def _panel_with_start(self):
-        if self.store.settings.get("panel_autostart") and not self.panel.open:
-            self.open_panel()
+        if self.store.settings.get("panel_autostart") and not self.open_ids():
+            self.open_panels()
 
     def toggle_panel(self):
-        if self.panel.open:
-            self.panel.close()
+        if self.open_ids():
+            threading.Thread(target=self.close_panels, daemon=True).start()
         else:
-            self.open_panel()
+            self.open_panels()
 
-    def open_panel(self):
-        """Open the panel once the bridge serves the page (it may still be starting)."""
-        if self.panel_waiting or self.panel.open:
+    def close_panels(self, only=None):
+        """Close every cockpit window (or one): also ones a previous run of the app left open."""
+        wins, _ = self.layout_windows()
+        ids = {w["id"] for w in wins} | set(self.panels)
+        procs = cockpit.browser_processes()
+        for wid in ids if only is None else [only]:
+            self.panel_for(wid).close(procs)
+
+    def open_panels(self, only=None, adjust=False):
+        """Open the cockpit windows (or one; adjust=True reopens it in adjust mode) once the bridge serves the page."""
+        if self.panel_waiting:
             return
-        s = self.store.settings
-        display, note = cockpit.find_display(cockpit.list_displays(), s.get("panel_display"), s.get("panel_size"))
-        self.panel_note = note or ""
-        if note:
-            self._log_line(f"cockpit panel: {note}")
-        if display is None:
+        wins, problem = self.layout_windows()
+        if problem:
+            self._log_line(f"cockpit: {problem}")
+        if only is not None:
+            wins = [w for w in wins if w["id"] == only]
+        displays = cockpit.list_displays()
+        todo = []
+        for w in wins:
+            if not adjust and self.panel_for(w["id"]).open:
+                continue
+            d, note = cockpit.window_display(displays, w)
+            self.panel_notes[w["id"]] = note or ""
+            if note:
+                self._log_line(f"cockpit window {w['id']}: {note}")
+            if d is not None:
+                todo.append((w["id"], d))
+        if not todo:
             return
-        url = cockpit.panel_url(PORT, s.get("panel_cougars", True))
         self.panel_waiting = True
+        probe = f"http://127.0.0.1:{PORT}/mfd/layout.json"
 
         def work():
             try:
                 for _ in range(40):                       # up to ~20 s: START may still be connecting
                     try:
-                        with urllib.request.urlopen(url, timeout=1) as r:
+                        with urllib.request.urlopen(probe, timeout=1) as r:
                             if r.status == 200:
                                 break
                     except OSError:
                         pass
                     time.sleep(0.5)
                 else:
-                    self.panel_note = "the bridge isn't serving the page - START or DEMO first"
+                    for wid, _d in todo:
+                        self.panel_notes[wid] = "the bridge isn't serving the page - START or DEMO first"
                     return
-                err = self.panel.show(url, display)
-                self.panel_note = err or ""
-                if err:
-                    self._log_line(f"cockpit panel: {err}")
+                for wid, d in todo:
+                    p = self.panel_for(wid)
+                    if adjust:
+                        p.close()                         # reopen it in adjust mode
+                    err = p.show(cockpit.window_url(PORT, wid, adjust), d)
+                    self.panel_notes[wid] = err or self.panel_notes.get(wid, "")
+                    if err:
+                        self._log_line(f"cockpit window {wid}: {err}")
             finally:
                 self.panel_waiting = False
         threading.Thread(target=work, daemon=True).start()
@@ -474,7 +537,7 @@ class App:
     def quit(self):
         self.root.withdraw()                       # looks closed at once; the bridge needs a moment
         self.ffb.stop()                            # "leave": left to finish its session; "end": ended now
-        self.panel.close()
+        self.close_panels()
         self.hub.stop()
         self.root.destroy()
 
@@ -545,18 +608,19 @@ class App:
                               state="normal" if running and player is not None and v["enabled"] else "disabled")
 
         s = self.store.settings
-        if self.panel.open:
-            self.panel_light.set(GREEN)
-            self.panel_state.configure(text="open" + (f" - {self.panel_note}" if self.panel_note else ""))
-        elif self.panel_waiting:
+        open_ids = self.open_ids()
+        notes = "; ".join(f"{k}: {v}" for k, v in self.panel_notes.items() if v and k not in open_ids)
+        if self.panel_waiting:
             self.panel_light.set(AMBER)
             self.panel_state.configure(text="opening (waiting for the bridge)...")
+        elif open_ids:
+            self.panel_light.set(AMBER if notes else GREEN)
+            self.panel_state.configure(text="open: " + ", ".join(open_ids) + (f" - {notes}" if notes else ""))
         else:
-            self.panel_light.set(AMBER if self.panel_note else OFF)
-            self.panel_state.configure(text=self.panel_note or (
-                "no display chosen - click Setup" if not s.get("panel_display")
-                else "closed" + (" - opens with START / DEMO" if s.get("panel_autostart") else "")))
-        self.b_panel.configure(text="Close" if self.panel.open else "Open",
+            self.panel_light.set(AMBER if notes else OFF)
+            self.panel_state.configure(text=notes or (
+                "closed" + (" - opens with START / DEMO" if s.get("panel_autostart") else "")))
+        self.b_panel.configure(text="Close" if open_ids else "Open",
                                state="disabled" if self.panel_waiting else "normal")
 
         f = self.ffb
@@ -750,44 +814,151 @@ class FfbSetup:
         self.w.destroy()
 
 
+PRESETS = (   # (label, screens) for a new cockpit window; no position = fitted, no unit until claimed in Adjust
+    ("Two MFDs side by side (systems + flight)",
+     [{"id": "L", "set": "systems", "device": ""}, {"id": "R", "set": "flight", "device": ""}]),
+    ("One MFD: flight (FLT / IFCS / NAV)", [{"id": "flt", "set": "flight", "device": ""}]),
+    ("One MFD: systems (PWR / WPN / ALRT / BIO / GND)", [{"id": "sys", "set": "systems", "device": ""}]),
+)
+
+
 class PanelSetup:
-    """Pick the panel's display (with an Identify flash on every screen) and how it opens."""
+    """The cockpit windows: one browser window per display, each with one or more MFD screens. Changes are saved
+    to the cockpit layout at once; screens are placed and MFD units claimed with Adjust (on the window itself)."""
 
     def __init__(self, app):
         self.app = app
         s = app.store.settings
         w = self.w = tk.Toplevel(app.root, bg=BG)
-        w.title(f"{APP_NAME} - Cockpit panel")
+        w.title(f"{APP_NAME} - Cockpit windows")
         w.transient(app.root)
         w.resizable(False, False)
         f, fs = app.f, app.f_small
         self.displays = cockpit.list_displays()
 
-        tk.Label(w, text="DISPLAY FOR THE PANEL", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
-        self.choice = tk.StringVar(value=s.get("panel_display") or "")
-        if not self.displays:
-            tk.Label(w, text="(the display list needs Windows)", font=f, fg=DIM, bg=BG).pack(anchor="w", padx=14)
-        for d in self.displays:
-            tk.Radiobutton(w, text=cockpit.describe(d), value=d["id"], variable=self.choice, font=f, fg=TEXT, bg=BG,
-                           highlightthickness=0, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT
-                           ).pack(anchor="w", padx=10)
+        tk.Label(w, text="COCKPIT WINDOWS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(w, text="One window per display. Adjust opens it on its display: drag the screens onto your MFD\n"
+                         "bezels and press a button on each MFD to link it. Enter on the window saves, Esc cancels.",
+                 font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14)
+        self.rows = tk.Frame(w, bg=BG)
+        self.rows.pack(fill="x", padx=14, pady=(8, 0))
         row = tk.Frame(w, bg=BG)
-        row.pack(fill="x", padx=14, pady=(6, 0))
-        flat_button(row, "Identify", self.identify, fs).pack(side="left")
-        tk.Label(row, text="shows each display's number on it for 3 s", font=fs, fg=DIM, bg=BG).pack(side="left", padx=8)
+        row.pack(fill="x", padx=14, pady=(8, 0))
+        flat_button(row, "Add window...", lambda: AddWindow(self), fs).pack(side="left")
+        flat_button(row, "Identify", self.identify, fs).pack(side="left", padx=6)
+        tk.Label(row, text="shows each display's number on it for 3 s", font=fs, fg=DIM, bg=BG).pack(side="left")
+        self.note = tk.Label(w, text="", font=fs, fg=DIM, bg=BG, justify="left", wraplength=560)
+        self.note.pack(anchor="w", padx=14, pady=(8, 0))
 
         tk.Label(w, text="OPENING", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
         self.autostart = tk.BooleanVar(value=bool(s.get("panel_autostart")))
-        self.cougars = tk.BooleanVar(value=bool(s.get("panel_cougars", True)))
-        for text, var in (("Open the panel with START / DEMO (closes with STOP)", self.autostart),
-                          ("This panel reads the Cougar MFD buttons", self.cougars)):
-            tk.Checkbutton(w, text=text, variable=var, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
-                           activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
-
+        tk.Checkbutton(w, text="Open the cockpit windows with START / DEMO (they close with STOP)", variable=self.autostart,
+                       command=self.save_autostart, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
+                       activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
         row = tk.Frame(w, bg=BG)
         row.pack(fill="x", padx=14, pady=14)
-        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
-        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+        flat_button(row, "Close", w.destroy, f).pack(side="right")
+        self.build_rows()
+
+    def say(self, text, colour=DIM):
+        self.note.configure(text=text, fg=colour)
+
+    def build_rows(self):
+        for child in self.rows.winfo_children():
+            child.destroy()
+        f, fs = self.app.f, self.app.f_small
+        wins, problem = self.app.layout_windows()
+        self.locked = bool(problem)
+        if problem:
+            self.say(problem + " - the windows can't be changed here until it's fixed or deleted.", RED)
+        if not wins:
+            tk.Label(self.rows, text="No cockpit windows yet - Add window...", font=f, fg=DIM, bg=BG).grid(row=0, column=0, sticky="w")
+        names = [cockpit.describe(d) for d in self.displays]
+        for i, win in enumerate(wins):
+            wid = win["id"]
+            d, dnote = cockpit.window_display(self.displays, win)
+            screens = [x for x in win.get("screens", []) if isinstance(x, dict)]
+            sets = ", ".join(str(x.get("set")) for x in screens)
+            name = win.get("name")
+            tk.Label(self.rows, text=wid, font=self.app.f_big, fg=TEXT, bg=BG, anchor="w").grid(row=2 * i, column=0, sticky="w", pady=(6, 0))
+            choice = tk.StringVar(value=cockpit.describe(d) if d else "(choose a display)")
+            menu = tk.OptionMenu(self.rows, choice, *(names or ["(no displays found)"]),
+                                 command=lambda label, wid=wid: self.set_display(wid, label))
+            menu.configure(font=fs, fg=TEXT, bg=PANEL, activebackground=LINE, activeforeground=TEXT, relief="flat",
+                           highlightthickness=1, highlightbackground=LINE, width=30)
+            menu["menu"].configure(font=fs, fg=TEXT, bg=PANEL, activebackground=LINE)
+            menu.grid(row=2 * i, column=1, sticky="w", padx=(10, 0), pady=(6, 0))
+            b1 = flat_button(self.rows, "Adjust", lambda wid=wid: self.adjust(wid), fs)
+            b1.grid(row=2 * i, column=2, padx=(8, 0), pady=(6, 0))
+            b2 = flat_button(self.rows, "Remove", lambda wid=wid: self.remove(wid), fs)
+            b2.grid(row=2 * i, column=3, padx=(4, 0), pady=(6, 0))
+            if self.locked:
+                for b in (menu, b1, b2):
+                    b.configure(state="disabled")
+            info = f"{len(screens)} screen{'s' if len(screens) != 1 else ''}: {sets or '-'}" + (f"  ·  {name}" if name else "")
+            if dnote:
+                info += f"  ·  {dnote}"
+            tk.Label(self.rows, text=info, font=fs, fg=AMBER if dnote else DIM, bg=BG, anchor="w"
+                     ).grid(row=2 * i + 1, column=0, columnspan=4, sticky="w")
+
+    def set_display(self, wid, label):
+        d = next((x for x in self.displays if cockpit.describe(x) == label), None)
+        if d is None:
+            return
+
+        def change(layout):
+            win = next((x for x in layout["windows"] if isinstance(x, dict) and x.get("id") == wid), None)
+            if win is None:
+                return f"window {wid} is gone"
+            win["display"] = cockpit.display_ref(d)
+        err = bridge.update_layout(change)
+        if err:
+            self.say(err, RED)
+        else:
+            self.app.panel_notes[wid] = ""
+            self.say(f"{wid}: display {d['n']}.")
+            if self.app.panel_for(wid).open:          # move it there now
+
+                def reopen():                         # no tk calls in here: close, then open (it starts its own thread)
+                    self.app.close_panels(only=wid)
+                    self.app.open_panels(only=wid)
+                threading.Thread(target=reopen, daemon=True).start()
+        self.build_rows()
+
+    def adjust(self, wid):
+        if not self.app.hub.running:
+            self.say("Press START or DEMO first - the window is served by the bridge.", AMBER)
+            return
+        win = next((x for x in self.app.layout_windows()[0] if x["id"] == wid), None)
+        d, dnote = cockpit.window_display(self.displays, win or {})
+        if d is None:
+            self.say(f"{wid}: {dnote}", AMBER)
+            return
+        self.app.open_panels(only=wid, adjust=True)
+        self.say(f"{wid} opens on display {d['n']} in adjust mode. Click that window (on a bezel rig: a spot "
+                 "outside the screens), then follow the screen. Enter saves, Esc cancels.", GREEN)
+
+    def remove(self, wid):
+        if not messagebox.askyesno(APP_NAME, f"Remove the cockpit window \"{wid}\"?\n\nIts screen positions and "
+                                             "linked MFDs are forgotten. This can't be undone.", parent=self.w):
+            return
+        err = bridge.update_layout(lambda layout: layout.update(
+            windows=[x for x in layout["windows"] if not (isinstance(x, dict) and x.get("id") == wid)]))
+        if err:
+            self.say(err, RED)
+            return
+        threading.Thread(target=self.app.close_panels, kwargs={"only": wid}, daemon=True).start()
+        self.app.panel_notes.pop(wid, None)
+        self.app._log_line(f"cockpit window {wid} removed")
+        self.say(f"{wid} removed.")
+        self.build_rows()
+
+    def save_autostart(self):
+        self.app.store.settings["panel_autostart"] = bool(self.autostart.get())
+        try:
+            self.app.store.save()
+        except OSError as e:
+            self.say(f"couldn't save: {e}", RED)
 
     def identify(self):
         for d in self.displays:
@@ -800,22 +971,72 @@ class PanelSetup:
                      ).pack(expand=True, fill="both")
             t.after(3000, t.destroy)
 
-    def save(self):
-        s = self.app.store.settings
-        chosen = next((d for d in self.displays if d["id"] == self.choice.get()), None)
-        moved = chosen is not None and chosen["id"] != s.get("panel_display")
-        if chosen is not None:
-            s.update(panel_display=chosen["id"], panel_size=[chosen["w"], chosen["h"]])
-        cougars_changed = bool(self.cougars.get()) != bool(s.get("panel_cougars", True))
-        s.update(panel_autostart=bool(self.autostart.get()), panel_cougars=bool(self.cougars.get()))
-        try:
-            self.app.store.save()
-        except OSError as e:
-            self.app._log_line(f"couldn't save settings: {e}")
-        self.app.panel_note = ""
-        if self.app.panel.open and (moved or cougars_changed):     # reopen where / how it now should be
-            self.app.panel.close()
-            self.app.open_panel()
+
+class AddWindow:
+    """New cockpit window: a name, a display and what goes on it."""
+
+    def __init__(self, setup):
+        self.setup, app = setup, setup.app
+        if setup.locked:
+            setup.say("Fix or delete the layout file first.", RED)
+            return
+        w = self.w = tk.Toplevel(setup.w, bg=BG)
+        w.title(f"{APP_NAME} - Add a cockpit window")
+        w.transient(setup.w)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+        taken = {x["id"] for x in app.layout_windows()[0]}
+        n = 1
+        while f"window-{n}" in taken:
+            n += 1
+        tk.Label(w, text="NAME (letters, digits, - and _)", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        self.name = tk.StringVar(value="cockpit" if "cockpit" not in taken else f"window-{n}")
+        tk.Entry(w, textvariable=self.name, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
+                 highlightthickness=1, highlightbackground=LINE, width=26).pack(anchor="w", padx=14, ipady=4)
+        tk.Label(w, text="DISPLAY", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        used = {(x.get("display") or {}).get("device") for x in app.layout_windows()[0] if isinstance(x.get("display"), dict)}
+        free = [d for d in setup.displays if d["id"] not in used and not d["primary"]]
+        self.display = tk.StringVar(value=(free or setup.displays or [{"id": ""}])[0]["id"])
+        if not setup.displays:
+            tk.Label(w, text="(the display list needs Windows)", font=f, fg=DIM, bg=BG).pack(anchor="w", padx=14)
+        for d in setup.displays:
+            tk.Radiobutton(w, text=cockpit.describe(d) + ("  - has a window" if d["id"] in used else ""), value=d["id"],
+                           variable=self.display, font=f, fg=TEXT, bg=BG, highlightthickness=0, selectcolor=PANEL,
+                           activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
+        tk.Label(w, text="ON THIS DISPLAY", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        self.preset = tk.IntVar(value=0)
+        for i, (label, _screens) in enumerate(PRESETS):
+            tk.Radiobutton(w, text=label, value=i, variable=self.preset, font=f, fg=TEXT, bg=BG, highlightthickness=0,
+                           selectcolor=PANEL, activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        self.note = tk.Label(row, text="", font=fs, fg=RED, bg=BG)
+        self.note.pack(side="left")
+        flat_button(row, "Add", self.add, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+
+    def add(self):
+        wid = self.name.get().strip()
+        if not cockpit.WINDOW_ID.match(wid):
+            self.note.configure(text="name: letters, digits, - and _ (up to 24)")
+            return
+        d = next((x for x in self.setup.displays if x["id"] == self.display.get()), None)
+        label, screens = PRESETS[self.preset.get()]
+
+        def change(layout):
+            if any(isinstance(x, dict) and x.get("id") == wid for x in layout["windows"]):
+                return f"there is already a window called {wid}"
+            win = {"id": wid, "name": label, "screens": json.loads(json.dumps(screens))}
+            if d is not None:
+                win["display"] = cockpit.display_ref(d)
+            layout["windows"].append(win)
+        err = bridge.update_layout(change)
+        if err:
+            self.note.configure(text=err)
+            return
+        self.setup.app._log_line(f"cockpit window {wid} added ({label})")
+        self.setup.say(f"{wid} added. Click Adjust to place its screens and link your MFDs.", GREEN)
+        self.setup.build_rows()
         self.w.destroy()
 
 

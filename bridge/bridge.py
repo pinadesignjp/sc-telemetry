@@ -44,6 +44,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 
 import audio
@@ -369,6 +370,7 @@ DEFAULT_LAYOUT = {"windows": [
         {"id": "L", "set": "systems", "home": "PWR", "x": 30, "y": 0, "size": 720, "device": "b351"},
         {"id": "R", "set": "flight", "home": "FLT", "x": 1170, "y": 0, "size": 720, "device": "b352"}]}]}
 layout_logged = {"err": None}             # last layout file problem logged (so a page reloading can't flood the log)
+layout_lock = threading.Lock()            # the app (Setup) and the bridge (adjust mode saves) both write the file
 
 
 def layout_path():
@@ -456,6 +458,31 @@ def clean_screen(d):
     return out
 
 
+def update_layout(change):
+    """Read the layout file (or the default), let change(layout) edit a copy, write it back atomically.
+    Returns an error text, or None. Refuses when the file doesn't parse: someone may be editing it by hand."""
+    path = layout_path()
+    if not path:
+        return "no data folder"
+    with layout_lock:
+        layout, problem = load_layout()
+        if problem:
+            return f"{LAYOUT_FILE} is not usable - fix or delete it first"
+        layout = json.loads(json.dumps(layout))    # a copy (the default must stay untouched)
+        err = change(layout)
+        if err:
+            return err
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(layout, f, indent=2)
+            os.replace(tmp, path)
+        except OSError as e:
+            return f"couldn't write {LAYOUT_FILE}: {e}"
+    return None
+
+
 def save_layout_window(wid, screens):
     """Replace one window's screens in the layout file (other windows and the window's other fields stay).
     Returns an error text, or None."""
@@ -469,27 +496,17 @@ def save_layout_window(wid, screens):
         return str(e)
     if len({x["id"] for x in clean}) != len(clean):
         return "two screens have the same id"
-    path = layout_path()
-    if not path:
-        return "no data folder"
-    layout, problem = load_layout()
-    if problem:                                   # don't overwrite a file someone is editing by hand
-        return f"{LAYOUT_FILE} is not usable - fix or delete it first"
-    layout = json.loads(json.dumps(layout))        # a copy (the default must stay untouched)
-    win = next((w for w in layout["windows"] if isinstance(w, dict) and w.get("id") == wid), None)
-    if win is None:
-        win = {"id": wid}
-        layout["windows"].append(win)
-    win["screens"] = clean
-    try:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(layout, f, indent=2)
-        os.replace(tmp, path)
-    except OSError as e:
-        return f"couldn't write {LAYOUT_FILE}: {e}"
-    log(f"cockpit layout: saved window {wid} ({len(clean)} screen(s))")
-    return None
+
+    def change(layout):
+        win = next((w for w in layout["windows"] if isinstance(w, dict) and w.get("id") == wid), None)
+        if win is None:
+            win = {"id": wid}
+            layout["windows"].append(win)
+        win["screens"] = clean
+    err = update_layout(change)
+    if not err:
+        log(f"cockpit layout: saved window {wid} ({len(clean)} screen(s))")
+    return err
 
 
 def origin_allowed(origin):
