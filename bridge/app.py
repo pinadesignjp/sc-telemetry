@@ -751,7 +751,8 @@ class SoundsDialog:
 
 
 class FfbSetup:
-    """Where the force feedback script is and how it starts."""
+    """How force feedback runs: a Python script (started per game session) or a program that connects to the game
+    itself (e.g. the installed SC FFB app)."""
 
     def __init__(self, app):
         self.app = app
@@ -763,9 +764,20 @@ class FfbSetup:
         w.resizable(False, False)
         f, fs = app.f, app.f_small
 
-        def entry(label, value, browse=None):
-            tk.Label(w, text=label, font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
-            row = tk.Frame(w, bg=BG)
+        tk.Label(w, text="RUN", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=10)
+        self.kind = tk.StringVar(value="program" if s.get("ffb_kind") == "program" else "script")
+        for value, text in (("script", "Python script"), ("program", "Program")):
+            tk.Radiobutton(row, text=text, value=value, variable=self.kind, command=self.show_kind, font=f, fg=TEXT,
+                           bg=BG, highlightthickness=0, selectcolor=PANEL, activebackground=BG,
+                           activeforeground=TEXT).pack(side="left", padx=(0, 12))
+        self.body = tk.Frame(w, bg=BG)
+        self.body.pack(fill="x")
+
+        def entry(parent, label, value, browse=None):
+            tk.Label(parent, text=label, font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+            row = tk.Frame(parent, bg=BG)
             row.pack(fill="x", padx=14)
             var = tk.StringVar(value=value)
             tk.Entry(row, textvariable=var, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
@@ -774,53 +786,107 @@ class FfbSetup:
                 flat_button(row, "Browse", lambda: browse(var), fs).pack(side="left", padx=(6, 0))
             return var
 
-        self.dir = entry("FFB FOLDER (e.g. your starcitizen-moza-ffb copy)", cfg["dir"], self.browse)
-        self.script = entry("SCRIPT", cfg["script"])
-        self.args = entry("EXTRA ARGUMENTS (optional)", cfg["args"])
-        self.python = entry("PYTHON COMMAND", cfg["python"])
-        tk.Label(w, text="The script runs with the game: started when the game is connected, again for every session.\n"
-                         "Not in DEMO. MOZA Cockpit must be running for the base to produce force.\n"
-                         "gear_ffb.py ends by itself when the game closes, so it is never stopped mid-session.\n"
-                         "SC-FFB's bridge.py keeps waiting for the next game instead: tick \"End the script\" for it.",
-                 font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14, pady=(10, 0))
+        def help_text(parent, text):
+            tk.Label(parent, text=text, font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14, pady=(10, 0))
+
+        sf = self.script_frame = tk.Frame(self.body, bg=BG)
+        self.dir = entry(sf, "FFB FOLDER (e.g. your starcitizen-moza-ffb copy)", cfg["dir"], self.browse)
+        self.script = entry(sf, "SCRIPT", cfg["script"])
+        self.args = entry(sf, "EXTRA ARGUMENTS (optional)", cfg["args"])
+        self.python = entry(sf, "PYTHON COMMAND", cfg["python"])
+        help_text(sf, "The script runs with the game: started when the game is connected, again for every session.\n"
+                      "Not in DEMO. MOZA Cockpit must be running for the base to produce force.\n"
+                      "gear_ffb.py ends by itself when the game closes, so it is never stopped mid-session.\n"
+                      "SC-FFB's bridge.py keeps waiting for the next game instead: tick \"End the script\" for it.")
+
+        pf = self.program_frame = tk.Frame(self.body, bg=BG)
+        self.program = entry(pf, "PROGRAM (e.g. the installed SC FFB app)", s.get("ffb_program") or "",
+                             self.browse_program)
+        self.program_args = entry(pf, "EXTRA ARGUMENTS (optional)", s.get("ffb_program_args") or "")
+        self.program_log = entry(pf, "LOG FILE (optional - its new lines show in the hub's log)",
+                                 s.get("ffb_program_log") or "", self.browse_log)
+        self.quit_args = entry(pf, "CLOSE ARGUMENTS (how to ask it to close; empty = end it)",
+                               s.get("ffb_program_quit_args") or "")
+        help_text(pf, "The program runs on its own and connects to the game itself. The hub starts it with START (if\n"
+                      "ticked) and closes it on STOP. If you quit it from its own tray icon, the hub leaves it closed.\n"
+                      "%LOCALAPPDATA% and %APPDATA% in a path are filled in when it starts.\n"
+                      "Don't run it together with a Python force feedback script: both drive the same base.")
+
         self.autostart = tk.BooleanVar(value=bool(s.get("ffb_autostart")))
         self.end_it = tk.BooleanVar(value=s.get("ffb_stop_mode") == "end")
-        for i, (text, var) in enumerate((
-                ("Start force feedback with START", self.autostart),
-                ("End the script on STOP / quit and when the game closes (needed for SC-FFB)", self.end_it))):
-            tk.Checkbutton(w, text=text, variable=var, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
-                           activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10, pady=(8 if i == 0 else 0, 0))
+        tk.Checkbutton(w, text="Start force feedback with START", variable=self.autostart, font=f, fg=TEXT, bg=BG,
+                       selectcolor=PANEL, highlightthickness=0, activebackground=BG, activeforeground=TEXT
+                       ).pack(anchor="w", padx=10, pady=(8, 0))
+        self.end_box = tk.Checkbutton(w, text="", variable=self.end_it, font=f, fg=TEXT, bg=BG, selectcolor=PANEL,
+                                      highlightthickness=0, activebackground=BG, activeforeground=TEXT)
+        self.end_box.pack(anchor="w", padx=10)
         row = tk.Frame(w, bg=BG)
         row.pack(fill="x", padx=14, pady=14)
         self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG)
         self.note.pack(side="left")
         flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
         flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+        self.show_kind()
+
+    def show_kind(self):
+        program = self.kind.get() == "program"
+        (self.script_frame if program else self.program_frame).pack_forget()
+        (self.program_frame if program else self.script_frame).pack(fill="x")
+        self.end_box.configure(text="Close it on STOP / quit" if program else
+                               "End the script on STOP / quit and when the game closes (needed for SC-FFB)")
 
     def browse(self, var):
         d = filedialog.askdirectory(parent=self.w, initialdir=var.get() or "C:\\")
         if d:
             var.set(os.path.normpath(d))
 
+    def _browse_file(self, var, title, types):
+        current = os.path.expandvars(var.get().strip())
+        start = os.path.dirname(current) if current else ""
+        path = filedialog.askopenfilename(parent=self.w, title=title, filetypes=types,
+                                          initialdir=start if os.path.isdir(start) else None)
+        if path:
+            var.set(os.path.normpath(path))
+
+    def browse_program(self, var):
+        self._browse_file(var, "Force feedback program", [("Programs", "*.exe"), ("All files", "*.*")])
+
+    def browse_log(self, var):
+        self._browse_file(var, "Its log file", [("Log files", "*.log *.txt"), ("All files", "*.*")])
+
     def save(self):
-        d, script = self.dir.get().strip(), self.script.get().strip() or "gear_ffb.py"
-        if not os.path.isfile(os.path.join(d, script)):
-            self.note.configure(text=f"{script} not found in that folder", fg=RED)
-            return
         s = self.app.store.settings
-        default_dir = os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb")
-        s.update(ffb_dir="" if os.path.normcase(d) == os.path.normcase(default_dir) else d, ffb_script=script,
-                 ffb_args=self.args.get().strip(), ffb_python=self.python.get().strip() or "py",
-                 ffb_autostart=bool(self.autostart.get()), ffb_stop_mode="end" if self.end_it.get() else "leave")
+        kind = self.kind.get()
+        if kind == "program":
+            program = self.program.get().strip()
+            if not os.path.isfile(os.path.expandvars(program)):
+                self.note.configure(text="program not found", fg=RED)
+                return
+            s.update(ffb_kind="program", ffb_program=program, ffb_program_args=self.program_args.get().strip(),
+                     ffb_program_log=self.program_log.get().strip(),
+                     ffb_program_quit_args=self.quit_args.get().strip())
+        else:
+            d, script = self.dir.get().strip(), self.script.get().strip() or "gear_ffb.py"
+            if not os.path.isfile(os.path.join(d, script)):
+                self.note.configure(text=f"{script} not found in that folder", fg=RED)
+                return
+            default_dir = os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb")
+            s.update(ffb_kind="script", ffb_dir="" if os.path.normcase(d) == os.path.normcase(default_dir) else d,
+                     ffb_script=script, ffb_args=self.args.get().strip(),
+                     ffb_python=self.python.get().strip() or "py")
+        s.update(ffb_autostart=bool(self.autostart.get()), ffb_stop_mode="end" if self.end_it.get() else "leave")
         try:
             self.app.store.save()
         except OSError as e:
             self.note.configure(text=f"couldn't save: {e}", fg=RED)
             return
-        if not self.app.ffb.alive:                      # a running script keeps the mode it was started with
-            self.app.ffb.stop_mode = s["ffb_stop_mode"]
-        if self.app.ffb.state == "error":
-            self.app.ffb.state, self.app.ffb.note = "off", ""
+        runner = self.app.ffb
+        if not runner.alive:                            # a running script / program keeps the mode it started with
+            runner.stop_mode = s["ffb_stop_mode"]
+        if runner.state == "error":
+            runner.state, runner.note = "off", ""
+        if runner.active and runner.kind != kind:
+            self.app._log_line(f"ffb: now set to run a {kind} - Stop, then Start force feedback to switch")
         self.w.destroy()
 
 
