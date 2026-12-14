@@ -133,6 +133,7 @@ class FfbRunner:
         self.program_alive = False        # program mode: seen running at the last check
         self._closing = False             # program mode: asking it to close right now
         self._quit_args = []
+        self._restart = False             # script mode: ended on purpose to start again at once (new settings)
 
     @property
     def active(self):
@@ -216,6 +217,15 @@ class FfbRunner:
         else:
             self.state, self.note = "off", ""
 
+    def restart_script(self, why):
+        """Script mode, stop_mode "end": end the running script so it starts again at once (e.g. its settings
+        changed). True if it was restarted; False = nothing running, or a "leave" script (never killed mid-session)."""
+        if self.kind != "script" or self.stop_mode != "end" or not self.script_running or not self.active:
+            return False
+        self._restart = True
+        self._end_script(why)
+        return True
+
     def _end_script(self, why):
         proc = self.proc
         if proc is not None and proc.poll() is None:
@@ -265,7 +275,8 @@ class FfbRunner:
                 pos = 0                                       # not there yet: from the start once it appears
         pids = program_pids(self.program)
         if pids:
-            self.log(f"ffb: {name} already running (PID {', '.join(map(str, pids))}) - left as it is")
+            more = f" + {len(pids) - 1} more" if len(pids) > 1 else ""
+            self.log(f"ffb: {name} already running (PID {min(pids)}{more}) - left as it is")
             self.state, self.note = "running", f"{name} running (PID {min(pids)}) - was already running"
         else:
             cmd = [self.program] + (cfg.get("program_args") or "").split()
@@ -335,6 +346,10 @@ class FfbRunner:
             ran = self._run_script(cfg)
             if ran is None:
                 break
+            if self._restart:
+                self._restart = False
+                self.log(f"ffb: starting {cfg['script']} again")
+                continue
             if ran < FAST_EXIT_S:
                 self.state = "retry"
                 self.note = f"{cfg['script']} stopped after {int(ran)} s - see the log (MOZA Cockpit running?); retrying in {RETRY_S} s"

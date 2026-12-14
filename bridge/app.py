@@ -27,6 +27,7 @@ import bridge
 import callouts
 import cockpit
 import ffb
+import ffbsettings
 import sounds
 import hub as hubmod
 import keys
@@ -794,6 +795,11 @@ class FfbSetup:
         self.script = entry(sf, "SCRIPT", cfg["script"])
         self.args = entry(sf, "EXTRA ARGUMENTS (optional)", cfg["args"])
         self.python = entry(sf, "PYTHON COMMAND", cfg["python"])
+        row = tk.Frame(sf, bg=BG)
+        row.pack(fill="x", padx=14, pady=(10, 0))
+        flat_button(row, "Settings...", self.open_settings, fs).pack(side="left")
+        tk.Label(row, text="strengths and options in the script's settings.json (SC-FFB)", font=fs, fg=DIM,
+                 bg=BG).pack(side="left", padx=(8, 0))
         help_text(sf, "The script runs with the game: started when the game is connected, again for every session.\n"
                       "Not in DEMO. MOZA Cockpit must be running for the base to produce force.\n"
                       "gear_ffb.py ends by itself when the game closes, so it is never stopped mid-session.\n"
@@ -827,6 +833,16 @@ class FfbSetup:
         flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
         flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
         self.show_kind()
+
+    def open_settings(self):
+        folder = self.dir.get().strip()
+        try:
+            form = ffbsettings.load(folder, self.args.get().strip())
+        except ValueError as e:
+            self.note.configure(text=str(e), fg=RED)
+            return
+        self.note.configure(text="")
+        FfbSettings(self.app, form, parent=self.w)
 
     def show_kind(self):
         program = self.kind.get() == "program"
@@ -887,6 +903,141 @@ class FfbSetup:
             runner.state, runner.note = "off", ""
         if runner.active and runner.kind != kind:
             self.app._log_line(f"ffb: now set to run a {kind} - Stop, then Start force feedback to switch")
+        self.w.destroy()
+
+
+class FfbSettings:
+    """Sliders and fields for the script's settings.json (built from settings.example.json, see ffbsettings.py)."""
+
+    def __init__(self, app, form, parent=None):
+        self.app, self.form = app, form
+        w = self.w = tk.Toplevel(parent or app.root, bg=BG)
+        w.title(f"{APP_NAME} - Force feedback settings")
+        w.transient(parent or app.root)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+        self.vars = {}                                # key -> (item, tk variable)
+        where = form["path"] + ("" if form["exists"] else "  (new - starts as a copy of settings.example.json)")
+        tk.Label(w, text="SETTINGS FILE", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(w, text=where, font=fs, fg=TEXT, bg=BG, justify="left", wraplength=640).pack(anchor="w", padx=14)
+        intro = "Strengths are 0 % (off) to 100 % (full). \"default\" = not in your file yet: the script's own value " \
+                "is used until you move it.\nSave changes only what you changed. A running script that is ended on " \
+                "STOP restarts at once to use the new values."
+        tk.Label(w, text=intro, font=fs, fg=DIM, bg=BG, justify="left", wraplength=640).pack(anchor="w", padx=14, pady=(6, 0))
+
+        fields = [i for i in form["items"] if i["kind"] != "slider"]
+        sliders = [i for i in form["items"] if i["kind"] == "slider"]
+        if fields:
+            tk.Label(w, text="OPTIONS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+            grid = tk.Frame(w, bg=BG)
+            grid.pack(fill="x", padx=14)
+            r = 0
+            for item in fields:
+                if item["help"]:
+                    tk.Label(grid, text=item["help"], font=fs, fg=DIM, bg=BG, justify="left", wraplength=620
+                             ).grid(row=r, column=0, columnspan=2, sticky="w", pady=(6, 0))
+                    r += 1
+                tk.Label(grid, text=item["key"], font=f, fg=TEXT if item["in_file"] else DIM, bg=BG, anchor="w",
+                         width=18).grid(row=r, column=0, sticky="w")
+                var = tk.StringVar(value=str(item["value"]))
+                tk.Entry(grid, textvariable=var, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
+                         highlightthickness=1, highlightbackground=LINE, width=44 if item["kind"] == "text" else 8
+                         ).grid(row=r, column=1, sticky="w", pady=1, ipady=2)
+                self.vars[item["key"]] = (item, var)
+                r += 1
+
+        if sliders:
+            tk.Label(w, text="STRENGTHS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+            notes = []
+            first, rest = (sliders[0], sliders[1:]) if sliders[0]["key"] == "master" else (None, sliders)
+            if first is not None:
+                top = tk.Frame(w, bg=BG)
+                top.pack(fill="x", padx=14, pady=(0, 4))
+                self._slider(top, first, 0, 0, length=420)
+            grid = tk.Frame(w, bg=BG)
+            grid.pack(fill="x", padx=14)
+            half = (len(rest) + 1) // 2
+            for n, item in enumerate(rest):
+                self._slider(grid, item, n % half, 0 if n < half else 3, length=160)
+                if item["help"]:
+                    notes.append(f"{item['key']}: {item['help']}")
+            if first is not None and first["help"]:
+                notes.insert(0, f"master: {first['help']}")
+            if notes:
+                tk.Label(w, text="\n".join(notes), font=fs, fg=DIM, bg=BG, justify="left", wraplength=640
+                         ).pack(anchor="w", padx=14, pady=(8, 0))
+
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG, justify="left", wraplength=420)
+        self.note.pack(side="left")
+        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+
+    def _slider(self, grid, item, r, c, length):
+        fs = self.app.f_small
+        start = int(round(float(item["value"]) * 100))
+        var = tk.IntVar(value=start)
+        name = tk.Label(grid, text=item["key"], font=self.app.f, fg=TEXT if item["in_file"] else DIM, bg=BG,
+                        anchor="w", width=13)
+        name.grid(row=r, column=c, sticky="w")
+        shown = tk.Label(grid, text="", font=fs, fg=TEXT, bg=BG, width=11, anchor="w")
+
+        def show(*_):
+            moved = var.get() != start
+            default = not item["in_file"] and not moved
+            shown.configure(text=f"{var.get()} %" + ("  default" if default else ""), fg=DIM if default else
+                            (GREEN if moved else TEXT))
+        scale = tk.Scale(grid, from_=0, to=100, orient="horizontal", variable=var, showvalue=False, length=length,
+                         resolution=1, bg=DIM, fg=TEXT, troughcolor=LINE, activebackground=TEXT, width=12,
+                         highlightthickness=0, bd=0, sliderrelief="flat", sliderlength=12, command=show)
+        scale.grid(row=r, column=c + 1, sticky="w", padx=(4, 4), pady=1)
+        shown.grid(row=r, column=c + 2, sticky="w", padx=(0, 16))
+        show()
+        self.vars[item["key"]] = (item, var, start)
+
+    def changes(self):
+        """{key: new value} for what was changed; raises ValueError for a bad number."""
+        out = {}
+        for key, entry in self.vars.items():
+            item, var = entry[0], entry[1]
+            if item["kind"] == "slider":
+                if var.get() != entry[2]:
+                    out[key] = round(var.get() / 100, 2)
+                continue
+            text = var.get().strip()
+            if item["kind"] == "number":
+                try:
+                    value = int(text) if isinstance(item["default"] if item["default"] is not None else item["value"],
+                                                    int) else float(text)
+                except ValueError:
+                    raise ValueError(f"{key}: \"{text}\" isn't a number") from None
+            else:
+                value = text
+            if value != item["value"]:
+                out[key] = value
+        return out
+
+    def save(self):
+        try:
+            changes = self.changes()
+        except ValueError as e:
+            self.note.configure(text=str(e), fg=RED)
+            return
+        if not changes and self.form["exists"]:
+            self.w.destroy()
+            return
+        try:
+            ffbsettings.save(self.form, changes)
+        except (OSError, ValueError) as e:
+            self.note.configure(text=f"couldn't save: {e}", fg=RED)
+            return
+        what = ", ".join(f"{k} {round(v * 100)} %" if isinstance(v, float) and self.vars[k][0]["kind"] == "slider"
+                         else f"{k} {v}" for k, v in changes.items()) or "new file"
+        self.app._log_line(f"ffb settings saved ({os.path.basename(self.form['path'])}): {what}")
+        if not self.app.ffb.restart_script("settings changed"):
+            if self.app.ffb.alive:
+                self.app._log_line("ffb: the running script picks the new settings up when it next starts")
         self.w.destroy()
 
 
