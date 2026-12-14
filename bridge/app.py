@@ -58,7 +58,13 @@ DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart
                     # ffb_stop_mode: "leave" = a running script finishes its session by itself (gear_ffb.py);
                     # "end" = STOP / quit / game gone ends it (scripts that never exit on their own, e.g. SC-FFB)
                     "ffb_dir": "", "ffb_script": "gear_ffb.py", "ffb_args": "", "ffb_python": "py",
-                    "ffb_autostart": False, "ffb_stop_mode": "leave"}
+                    "ffb_autostart": False, "ffb_stop_mode": "leave",
+                    # ffb_kind: "script" = a Python script (the fields above); "program" = a program that runs on its
+                    # own and connects to the game itself (e.g. the installed SC FFB app). Program fields:
+                    # %VARIABLES% are expanded; quit args = how to ask it to close (empty = end it)
+                    "ffb_kind": "script",
+                    "ffb_program": "%LOCALAPPDATA%\\Programs\\SC FFB\\SC FFB.exe", "ffb_program_args": "",
+                    "ffb_program_log": "%APPDATA%\\SC FFB\\sc-ffb.log", "ffb_program_quit_args": "--quit"}
 PORT = 8765                                   # the bridge's default port (the app doesn't change it)
 LOG_LINES = 8
 
@@ -395,7 +401,10 @@ class App:
         s = self.store.settings
         return {"dir": s.get("ffb_dir") or os.path.join(os.path.dirname(APP_DIR), "starcitizen-moza-ffb"),
                 "script": s.get("ffb_script") or "gear_ffb.py", "args": s.get("ffb_args") or "",
-                "python": s.get("ffb_python") or "py", "stop_mode": s.get("ffb_stop_mode") or "leave"}
+                "python": s.get("ffb_python") or "py", "stop_mode": s.get("ffb_stop_mode") or "leave",
+                "kind": s.get("ffb_kind") or "script", "program": s.get("ffb_program") or "",
+                "program_args": s.get("ffb_program_args") or "", "program_log": s.get("ffb_program_log") or "",
+                "quit_args": s.get("ffb_program_quit_args") or ""}
 
     def start_ffb(self):
         err = self.ffb.start(self.ffb_config())
@@ -537,7 +546,7 @@ class App:
 
     def quit(self):
         self.root.withdraw()                       # looks closed at once; the bridge needs a moment
-        self.ffb.stop()                            # "leave": left to finish its session; "end": ended now
+        self.ffb.stop(wait=True)                   # "leave": left to finish its session; "end": ended / closed now
         self.close_panels()
         self.hub.stop()
         self.root.destroy()
@@ -625,11 +634,11 @@ class App:
                                state="disabled" if self.panel_waiting else "normal")
 
         f = self.ffb
-        colour = {"running": GREEN, "waiting": AMBER, "retry": AMBER, "error": RED}.get(f.state, OFF)
-        if f.script_running and not f.active:
+        colour = {"running": GREEN, "waiting": AMBER, "retry": AMBER, "closed": AMBER, "error": RED}.get(f.state, OFF)
+        if f.alive and not f.active:
             colour = AMBER                                   # stopped, but the script still finishes its session
         self.ffb_light.set(colour)
-        if f.state == "waiting" and not self.hub.running:
+        if f.state == "waiting" and f.kind == "script" and not self.hub.running:
             state = "waiting for START (the game connection)"
         else:
             state = f.note or ("off" + (" - starts with START" if s.get("ffb_autostart") else ""))
@@ -808,7 +817,7 @@ class FfbSetup:
         except OSError as e:
             self.note.configure(text=f"couldn't save: {e}", fg=RED)
             return
-        if not self.app.ffb.script_running:             # a running script keeps the mode it was started with
+        if not self.app.ffb.alive:                      # a running script keeps the mode it was started with
             self.app.ffb.stop_mode = s["ffb_stop_mode"]
         if self.app.ffb.state == "error":
             self.app.ffb.state, self.app.ffb.note = "off", ""
