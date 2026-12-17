@@ -6,19 +6,21 @@ time in seconds (any monotonic clock, or a recording's t).
 
 STOPWATCH   toggle() starts / stops it (it continues from where it stopped), reset() stops it and sets it to zero.
 FLIGHT      starts by itself on take-off and stops on landing, from is_landed:
-  - A take-off only counts after is_landed was seen true in this ship and then stays false for TAKEOFF_HOLD_S
-    (is_landed also flickers when you sit down in a parked ship, or an elevator / pad nudges it). The time is
+  - A take-off only counts after TAKEOFF_HOLD_S off the ground (an elevator / pad can nudge is_landed). The time is
     counted from the moment it left the ground, not from when it was confirmed.
-  - A landing only counts after LANDING_HOLD_S on the ground, so a bounce doesn't end the flight. The time stops
-    at touchdown.
+  - Sitting down in a ship that's already off the ground (a crew seat, a bike left floating, the hub started in
+    mid-air): the flight counts from the first moment it moves at MOVING_MS. Not from is_landed alone: that can
+    read false for ~10 s after sitting down in a parked ship.
+  - A landing only counts after LANDING_HOLD_S on the ground, so a bounce doesn't end the flight, or when you leave
+    the seat before that. The time stops at touchdown.
   - Out of the seat the time holds at the last moment it was certain: the game doesn't say whether the ship flies on
     (a walk through a big ship) or was left behind (stepping off a hovering bike). Back in the same ship, still in
     the air: it carries on, with the time away included. In another ship, or away for longer than AWAY_MAX_S: the
     flight ended when the seat was left. A gap in the telemetry counts as away.
-  - The hub started in mid-air: no take-off seen, so no flight time until the next one.
 """
 
 TAKEOFF_HOLD_S = 10.0      # off the ground this long = a take-off (an elevator nudge lasted 5 s, real hops 19 s and up)
+MOVING_MS = 2.0            # m/s; take-off not seen: really flying above this (parked 0, an elevator nudge 0.7)
 LANDING_HOLD_S = 3.0       # on the ground this long = a landing
 AWAY_MAX_S = 1800.0        # not in the seat for longer than this: the flight is over
 
@@ -95,6 +97,9 @@ class FlightTimer:
         state = ((frame or {}).get("vehicle") or {}).get("state")
         self._seated = bool(state)
         if not state:
+            if self.flying and self._flip is not None:   # touched down and got off right away
+                self._end = self._flip
+                event = "landing"
             self._flip = None
             if not self.flying:
                 self._was_landed = False
@@ -106,7 +111,8 @@ class FlightTimer:
             self._ship, self._was_landed, self._flip = ship, False, None
         self._seen = now
 
-        landed = bool(((state.get("flight") or {}).get("state") or {}).get("is_landed"))
+        fl = state.get("flight") or {}
+        landed = bool((fl.get("state") or {}).get("is_landed"))
         if self.flying:
             if not landed:
                 self._flip = None                        # flying, or only a bounce
@@ -117,9 +123,10 @@ class FlightTimer:
                 return "landing"
         elif landed:
             self._was_landed, self._flip = True, None
-        elif self._was_landed:
+        else:
             if self._flip is None:
-                self._flip = now
+                if self._was_landed or ((fl.get("instruments") or {}).get("speed") or 0.0) >= MOVING_MS:
+                    self._flip = now
             elif now - self._flip >= TAKEOFF_HOLD_S:
                 self._start, self._end, self._flip = self._flip, None, None
                 return "takeoff"
