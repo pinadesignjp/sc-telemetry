@@ -11,14 +11,16 @@ FLIGHT      starts by itself on take-off and stops on landing, from is_landed:
     counted from the moment it left the ground, not from when it was confirmed.
   - A landing only counts after LANDING_HOLD_S on the ground, so a bounce doesn't end the flight. The time stops
     at touchdown.
-  - Leaving the seat in flight doesn't stop it. Turning up in another ship does (at the last moment the old one
-    was seen), and so does a gap in the telemetry longer than GAP_MAX_S.
+  - Out of the seat the time holds at the last moment it was certain: the game doesn't say whether the ship flies on
+    (a walk through a big ship) or was left behind (stepping off a hovering bike). Back in the same ship, still in
+    the air: it carries on, with the time away included. In another ship, or away for longer than AWAY_MAX_S: the
+    flight ended when the seat was left. A gap in the telemetry counts as away.
   - The hub started in mid-air: no take-off seen, so no flight time until the next one.
 """
 
-TAKEOFF_HOLD_S = 3.0       # off the ground this long = a take-off
+TAKEOFF_HOLD_S = 10.0      # off the ground this long = a take-off (an elevator nudge lasted 5 s, real hops 19 s and up)
 LANDING_HOLD_S = 3.0       # on the ground this long = a landing
-GAP_MAX_S = 120.0          # no telemetry at all for longer than this: the flight is over
+AWAY_MAX_S = 1800.0        # not in the seat for longer than this: the flight is over
 
 
 def fmt(seconds):
@@ -58,11 +60,17 @@ class FlightTimer:
         self._was_landed = False     # seen on the ground in this ship
         self._flip = None            # when is_landed changed, until that's confirmed or taken back
         self._seen = 0.0             # last frame in this ship
-        self._frame_t = None         # last frame of any kind
+        self._seated = False
+
+    @property
+    def flying(self):
+        """A flight has started and isn't over (you may be out of the seat)."""
+        return self._start is not None and self._end is None
 
     @property
     def running(self):
-        return self._start is not None and self._end is None
+        """The time is counting right now."""
+        return self.flying and self._seated and self._flip is None
 
     def elapsed(self, now):
         """Seconds of the current or last flight, None if there wasn't one yet."""
@@ -70,7 +78,9 @@ class FlightTimer:
             return None
         if self._end is not None:
             return self._end - self._start
-        return (now if self._flip is None else self._flip) - self._start     # touching down: hold the time
+        if self._flip is not None:                       # touching down: hold the time
+            return self._flip - self._start
+        return (now if self._seated else self._seen) - self._start
 
     def _end_at(self, t):
         self._end, self._flip, self._was_landed = t, None, False
@@ -79,24 +89,25 @@ class FlightTimer:
     def update(self, frame, now):
         """Feed every frame. Returns "takeoff", "landing", "end" (over without a landing seen) or None."""
         event = None
-        if self.running and self._frame_t is not None and now - self._frame_t > GAP_MAX_S:
+        if self.flying and now - self._seen > AWAY_MAX_S:
             event = self._end_at(self._seen)
-        self._frame_t = now
 
         state = ((frame or {}).get("vehicle") or {}).get("state")
-        if not state:                                    # out of the seat: the ship may well fly on
-            if not self.running:
-                self._was_landed, self._flip = False, None
+        self._seated = bool(state)
+        if not state:
+            self._flip = None
+            if not self.flying:
+                self._was_landed = False
             return event
         ship = state.get("name") or state.get("class_name") or "?"
         if ship != self._ship:
-            if self.running:
+            if self.flying:
                 event = self._end_at(self._seen)
             self._ship, self._was_landed, self._flip = ship, False, None
         self._seen = now
 
         landed = bool(((state.get("flight") or {}).get("state") or {}).get("is_landed"))
-        if self.running:
+        if self.flying:
             if not landed:
                 self._flip = None                        # flying, or only a bounce
             elif self._flip is None:

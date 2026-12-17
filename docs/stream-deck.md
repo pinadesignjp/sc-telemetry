@@ -74,8 +74,9 @@ Two timers run in the app, so every deck and screen shows the same time:
   **Timers** in the list). Tap starts and stops it; holding the key for 0.8 s stops it and sets it to zero. Green =
   running, white = stopped. It works without the game, too, and keeps running through STOP and START.
 - **Shows: Flight time** — starts by itself on take-off and stops at touchdown; the last flight's time stays until the
-  next take-off. Short hops off the ground (under 3 s) and bounces don't count. Started the app in mid-air? It waits
-  for the next take-off.
+  next take-off. Short hops off the ground (under 10 s) and bounces don't count. While you're out of the seat the time
+  holds (white); sit back down in the same ship, still in the air, and it carries on with the time away included.
+  Started the app in mid-air? It waits for the next take-off.
 
 A new key comes with *Landing gear* as its Tap action — **change Tap before you press it**, or it will move the gear.
 
