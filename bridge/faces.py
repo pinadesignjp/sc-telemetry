@@ -493,6 +493,10 @@ def f_body_temp(frame, cx):
     return Reading(text=f"{c:.1f}", unit="°C", tone=tone)
 
 
+# characters -> size: 9:59 and 59:59 share one (no jump at ten minutes), hours step down; leaves room for wide fonts
+TIMER_SIZES = ((5, 38), (7, 30), (8, 26))
+
+
 def _timer(key):
     """Running = green, stopped = white, stopwatch at zero = off, no flight yet = no data."""
     def f(frame, cx):
@@ -501,7 +505,9 @@ def _timer(key):
         if secs is None:
             return Reading(text="— —", tone="nodata")
         tone = "good" if t.get("running") else ("normal" if secs > 0 else "off")
-        return Reading(text=fmt_time(secs), tone=tone)
+        r = Reading(text=fmt_time(secs), tone=tone)
+        r.size = _fit(r.text, TIMER_SIZES)
+        return r
     return f
 
 
@@ -532,7 +538,7 @@ def st_value(r, label, hint, now):
         body += _t(82, 92, r.text, _fit(r.text, ((3, 44), (4, 38), (5, 32))), color, 700)
         body += _t(72, 114, r.unit, 15, LABEL, 500)
         return _svg(body + _hint(hint))
-    size = _fit(r.text)
+    size = getattr(r, "size", None) or _fit(r.text)
     if len(r.text or "") >= 5 and any(ch.isalpha() for ch in r.text):
         size = int(size * 0.8)            # words (VACUUM, ZERO G) run wider than digits
     body += _t(72, 92 if r.unit else 96, r.text, size, color, 700)
