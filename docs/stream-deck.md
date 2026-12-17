@@ -68,11 +68,13 @@ printed labels (letters, digits and F-keys are fine).
 
 ## Timers
 
-Two timers run in the app, so every deck and screen shows the same time:
+The timers run in the app, so every deck and screen shows the same time:
 
-- **Shows: Stopwatch** — set **Tap** to *Stopwatch start / stop* and **Hold** to *Stopwatch reset* (both under
-  **Timers** in the list). Tap starts and stops it; holding the key for 0.8 s stops it and sets it to zero. Green =
-  running, white = stopped. It works without the game, too, and keeps running through STOP and START.
+- **Shows: Stopwatch 1 / 2 / 3** — three separate stopwatches. Set **Tap** to *Stopwatch start / stop* and **Hold**
+  to *Stopwatch reset* (both under **Timers** in the list). Tap starts and stops it; holding the key for 0.8 s stops it and sets it to zero. Green =
+  running, white = stopped. Tap and Hold act on the stopwatch the key shows, so for another one just copy the key and
+  change **Shows**; keys showing the same one always match. Name it with **Label** (COMBAT, MINING...).
+  They work without the game, too, and keep running through STOP and START.
 - **Shows: Flight time** — starts by itself on take-off and stops at touchdown; the last flight's time stays until the
   next take-off. Short hops off the ground (under 10 s) and bounces don't count. While you're out of the seat the time
   holds (white); sit back down in the same ship, still in the air, and it carries on with the time away included.

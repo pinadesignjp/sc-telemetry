@@ -80,7 +80,7 @@ stats = {"frames": 0, "since": time.time(), "total": 0}
 # fps, pages, decks, recording (file or None), error (why the bridge couldn't start)
 hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
        "recording": None, "error": None}
-clock = timers.Timers()            # stopwatch + flight timer; the stopwatch survives the app's STOP / START
+clock = timers.Timers()            # stopwatches + flight timer; the stopwatches survive the app's STOP / START
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
 origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
 # Who may connect, by Origin header. Browsers always send one, and any web page can open a websocket

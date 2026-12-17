@@ -1,10 +1,10 @@
-"""Cockpit timers: a manual stopwatch and an automatic flight timer.
+"""Cockpit timers: three manual stopwatches and an automatic flight timer.
 
 The state lives in the hub, so the Stream Deck, the MFD pages and anything else show (and control) the same
 timers, and reloading a page doesn't lose them. Like callouts.py: no I/O and no clock here, every call gets the
 time in seconds (any monotonic clock, or a recording's t).
 
-STOPWATCH   toggle() starts / stops it (it continues from where it stopped), reset() stops it and sets it to zero.
+STOPWATCHES toggle() starts / stops it (it continues from where it stopped), reset() stops it and sets it to zero.
 FLIGHT      starts by itself on take-off and stops on landing, from is_landed:
   - A take-off only counts after TAKEOFF_HOLD_S off the ground (an elevator / pad can nudge is_landed). The time is
     counted from the moment it left the ground, not from when it was confirmed.
@@ -136,25 +136,29 @@ class FlightTimer:
 class Timers:
     """All of them, and what clients get to see."""
 
-    # id -> name in the Stream Deck's Tap / Hold lists. Pages send {"press": id}, like a game action.
+    STOPWATCHES = ("stopwatch", "stopwatch2", "stopwatch3")
+    # id -> name in the Stream Deck's Tap / Hold lists. On a key that shows a stopwatch they mean that one (deck.py).
+    # Pages send {"press": id}, like a game action, with the stopwatch by name: "hub:stopwatch2.toggle".
     ACTIONS = {"hub:stopwatch.toggle": "Stopwatch start / stop", "hub:stopwatch.reset": "Stopwatch reset (as Hold: 0.8 s)"}
 
     def __init__(self):
-        self.stopwatch = Stopwatch()
+        self.stopwatches = {name: Stopwatch() for name in self.STOPWATCHES}
         self.flight = FlightTimer()
 
     def action(self, action, now):
-        """Run one of ACTIONS. Returns what happened (for the log), or None if it isn't one."""
-        if action == "hub:stopwatch.toggle":
-            self.stopwatch.toggle(now)
-            return ("stopwatch started at " if self.stopwatch.running else "stopwatch stopped at ") \
-                + fmt(self.stopwatch.elapsed(now))
-        if action == "hub:stopwatch.reset":
-            self.stopwatch.reset()
-            return "stopwatch reset"
+        """Run "hub:<stopwatch>.toggle" / ".reset". Returns what happened (for the log), or None if it isn't one."""
+        name, _, verb = action.removeprefix("hub:").partition(".")
+        sw = self.stopwatches.get(name)
+        if sw is not None and verb == "toggle":
+            sw.toggle(now)
+            return f"{name} {'started' if sw.running else 'stopped'} at {fmt(sw.elapsed(now))}"
+        if sw is not None and verb == "reset":
+            sw.reset()
+            return f"{name} reset"
         return None
 
     def state(self, now):
         fl = self.flight.elapsed(now)
-        return {"stopwatch": {"elapsed": round(self.stopwatch.elapsed(now), 1), "running": self.stopwatch.running},
+        return {**{name: {"elapsed": round(sw.elapsed(now), 1), "running": sw.running}
+                   for name, sw in self.stopwatches.items()},
                 "flight": {"elapsed": None if fl is None else round(fl, 1), "running": self.flight.running}}

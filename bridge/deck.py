@@ -12,7 +12,7 @@ Key settings (stored by Stream Deck, edited in the plugin's settings panel):
   tap    game action on a short press ("" = none), or custom keys "key:lalt+n" / "key:lalt+n@700" (ms held)
   hold   game action when held >= HOLD_S ("" = none; then tap fires on key down, no waiting)
 tap / hold can also be one of the hub's own actions ("hub:stopwatch.toggle", timers.py). A stopwatch key (tap =
-start / stop, hold = reset) starts and stops on key down, so the time is exact, and resets after RESET_HOLD_S.
+start / stop, hold = reset; both act on the stopwatch the key shows) starts and stops on key down, so the time is exact, and resets after RESET_HOLD_S.
 
 SC Icon keys (plugin 0.5+) show the user's own two images instead of a face we draw:
   mode    "field": state follows an on/off field (state 1 = on, or off with invert); while gear / VTOL
@@ -45,6 +45,7 @@ import json
 import time
 
 import faces
+from timers import Timers
 
 PROTO = 3
 BRIDGE_VERSION = "?"           # set by bridge.py
@@ -213,10 +214,18 @@ async def _up(ws, ctx, key):
         await _fire(ws, ctx, key, key["settings"].get("tap"))
 
 
+def _own_stopwatch(key, action):
+    """Start / stop and reset act on the stopwatch the key shows (the first one on any other key)."""
+    shown = key["settings"].get("field")
+    if action.startswith("hub:stopwatch.") and shown in Timers.STOPWATCHES:
+        return action.replace("stopwatch", shown, 1)
+    return action
+
+
 async def _fire(ws, ctx, key, action):
     if not action or press_cb is None:
         return
-    result = await press_cb(ws, action, ctx)
+    result = await press_cb(ws, _own_stopwatch(key, action), ctx)
     if result is None:                            # duplicate within the bridge's guard: ignored
         return
     ok, why = result

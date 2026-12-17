@@ -46,7 +46,12 @@ def _t(x, y, s, size, color, weight=600, anchor="middle", spacing=0):
 
 
 def _label(s, color=LABEL):
-    return _t(72, 30, s, 17, color, 600, spacing=2) if s else ""
+    """Small line on top. Longer ones ("FLIGHT TIMER") shrink so they stay on the key."""
+    if not s:
+        return ""
+    n = len(s)
+    size, spacing = (17, 2) if n <= 9 else (15, 1) if n <= 11 else (13.5, 0.5) if n <= 13 else (11, 0)
+    return _t(72, 30, s, size, color, 600, spacing=spacing)
 
 
 def _hint(s):
@@ -722,9 +727,11 @@ FIELDS = {
     "breathable":   ("Environment", "AIR",  f_breathable,            ["twostate", "annunciator", "status"]),
     "light_amp":    ("Turret", "LIGHT AMP", f_light_amp,             TOG),
     "stopwatch":    ("Timers", "STOPWATCH", _timer("stopwatch"),     NUM),
+    "stopwatch2":   ("Timers", "STOPWATCH 2", _timer("stopwatch2"),  NUM),
+    "stopwatch3":   ("Timers", "STOPWATCH 3", _timer("stopwatch3"),  NUM),
     "flight_time":  ("Timers", "FLT TIME",  _timer("flight"),        NUM),
 }
-HUB_FIELDS = {"stopwatch"}              # the hub's own: shown with or without telemetry
+HUB_FIELDS = {"stopwatch", "stopwatch2", "stopwatch3"}              # the hub's own: shown with or without telemetry
 for _k, _lbl in (("powerplants", "POWER"), ("engines", "ENGINES"), ("weapons", "WPN PWR"), ("shield_generators", "SHIELDS"),
                  ("coolers", "COOLERS"), ("life_support", "LIFE SUP"), ("sensors", "SENSORS"),
                  ("shield_emitters", "EMITTERS"), ("gravity_generators", "GRAV GEN")):
@@ -742,7 +749,8 @@ FIELD_NAMES = {
     "heart": "Heart rate", "locomotion": "Seated / on foot / EVA", "body_temp": "Body temperature",
     "out_temp": "Outside temperature", "pressure": "Pressure", "gravity": "Gravity (ZERO G)",
     "breathable": "Breathable air", "light_amp": "Light amplification",
-    "stopwatch": "Stopwatch", "flight_time": "Flight time (take-off to landing)",
+    "stopwatch": "Stopwatch 1", "stopwatch2": "Stopwatch 2", "stopwatch3": "Stopwatch 3",
+    "flight_time": "Flight time (take-off to landing)",
 }
 
 
