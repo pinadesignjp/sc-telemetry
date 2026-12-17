@@ -66,6 +66,19 @@ The bridge uses your keyboard rebinds from SC's `actionmaps.xml`, so named actio
 Keys are sent as physical key positions — on non-US keyboard layouts, symbol keys may not match their
 printed labels (letters, digits and F-keys are fine).
 
+## Timers
+
+Two timers run in the app, so every deck and screen shows the same time:
+
+- **Shows: Stopwatch** — set **Tap** to *Stopwatch start / stop* and **Hold** to *Stopwatch reset* (both under
+  **Timers** in the list). Tap starts and stops it; holding the key for 0.8 s stops it and sets it to zero. Green =
+  running, white = stopped. It works without the game, too, and keeps running through STOP and START.
+- **Shows: Flight time** — starts by itself on take-off and stops at touchdown; the last flight's time stays until the
+  next take-off. Short hops off the ground (under 3 s) and bounces don't count. Started the app in mid-air? It waits
+  for the next take-off.
+
+A new key comes with *Landing gear* as its Tap action — **change Tap before you press it**, or it will move the gear.
+
 ## Your own icons: SC Icon
 
 Drag **SC Icon** onto a key to show **your own two images** instead of a drawn face — e.g. a gear-up and a

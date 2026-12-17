@@ -11,6 +11,8 @@ Key settings (stored by Stream Deck, edited in the plugin's settings panel):
   hint   optional small bottom line; default "tap" / "hold" / "tap · hold" from the actions
   tap    game action on a short press ("" = none), or custom keys "key:lalt+n" / "key:lalt+n@700" (ms held)
   hold   game action when held >= HOLD_S ("" = none; then tap fires on key down, no waiting)
+tap / hold can also be one of the hub's own actions ("hub:stopwatch.toggle", timers.py). A stopwatch key (tap =
+start / stop, hold = reset) starts and stops on key down, so the time is exact, and resets after RESET_HOLD_S.
 
 SC Icon keys (plugin 0.5+) show the user's own two images instead of a face we draw:
   mode    "field": state follows an on/off field (state 1 = on, or off with invert); while gear / VTOL
@@ -48,6 +50,7 @@ PROTO = 3
 BRIDGE_VERSION = "?"           # set by bridge.py
 MIN_INTERVAL = 0.15            # seconds between faces for one key (~7 Hz max)
 HOLD_S = 0.45                  # press longer than this = hold
+RESET_HOLD_S = 0.8             # ... but resetting the stopwatch takes a longer one
 FLASH_S = 0.18                 # success flash
 FAIL_S = 0.5                   # red border on the pressed key
 ALERT_FAIL_S = 2.5             # how long the Alerts key shows why a press failed
@@ -184,8 +187,13 @@ async def _down(ws, ctx, key):
         key["down_at"] = None
         return
 
+    reset = s.get("hold") == "hub:stopwatch.reset" and not _toggle_icon(key)
+    key["tapped"] = reset and s.get("tap") == "hub:stopwatch.toggle"
+    if key["tapped"]:                             # safe to do before knowing it's a hold: the reset stops it anyway
+        await _fire(ws, ctx, key, s.get("tap"))
+
     async def hold_timer():
-        await asyncio.sleep(HOLD_S)
+        await asyncio.sleep(RESET_HOLD_S if reset else HOLD_S)
         if key.get("down_at") is not None:
             key["held"] = True
             if _toggle_icon(key):                 # resync: flip the icon, press nothing
@@ -201,7 +209,7 @@ async def _up(ws, ctx, key):
         key["hold_task"] = None
     was_down, held = key.get("down_at") is not None, key.get("held")
     key["down_at"], key["held"] = None, False
-    if was_down and not held:
+    if was_down and not held and not key.get("tapped"):
         await _fire(ws, ctx, key, key["settings"].get("tap"))
 
 

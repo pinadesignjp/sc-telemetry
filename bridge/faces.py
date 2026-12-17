@@ -10,6 +10,8 @@ dim grey = off. Full-bleed yellow/red with black text = "look at me" (waiting / 
 """
 import math
 
+from timers import fmt as fmt_time
+
 # ---------------------------------------------------------------- look
 BG, WHITE, GREEN, AMBER, RED = "#000000", "#e6efe8", "#3cff6e", "#ffb000", "#ff4040"
 LABEL, DIM, TRACK = "#9fb8a4", "#4a5a4e", "#1a221c"
@@ -107,6 +109,7 @@ class Context:
         self.radar = None           # last good radar altitude
         self.radar_t = 0.0
         self.now = 0.0
+        self.timers = lambda: {}    # set by the bridge: timers.Timers.state()
 
     def observe(self, frame, now):
         self.now = now
@@ -490,6 +493,18 @@ def f_body_temp(frame, cx):
     return Reading(text=f"{c:.1f}", unit="°C", tone=tone)
 
 
+def _timer(key):
+    """Running = green, stopped = white, stopwatch at zero = off, no flight yet = no data."""
+    def f(frame, cx):
+        t = cx.timers().get(key) or {}
+        secs = t.get("elapsed")
+        if secs is None:
+            return Reading(text="— —", tone="nodata")
+        tone = "good" if t.get("running") else ("normal" if secs > 0 else "off")
+        return Reading(text=fmt_time(secs), tone=tone)
+    return f
+
+
 def f_on_foot(frame, cx):
     loc = (_get(frame, "actor", "state", "locomotion") or "").replace("ACTOR_LOCOMOTION_STATE_", "")
     if not loc:
@@ -700,7 +715,10 @@ FIELDS = {
     "gravity":      ("Environment", "GRAVITY", f_gravity,            ["value"]),
     "breathable":   ("Environment", "AIR",  f_breathable,            ["twostate", "annunciator", "status"]),
     "light_amp":    ("Turret", "LIGHT AMP", f_light_amp,             TOG),
+    "stopwatch":    ("Timers", "STOPWATCH", _timer("stopwatch"),     NUM),
+    "flight_time":  ("Timers", "FLT TIME",  _timer("flight"),        NUM),
 }
+HUB_FIELDS = {"stopwatch"}              # the hub's own: shown with or without telemetry
 for _k, _lbl in (("powerplants", "POWER"), ("engines", "ENGINES"), ("weapons", "WPN PWR"), ("shield_generators", "SHIELDS"),
                  ("coolers", "COOLERS"), ("life_support", "LIFE SUP"), ("sensors", "SENSORS"),
                  ("shield_emitters", "EMITTERS"), ("gravity_generators", "GRAV GEN")):
@@ -718,6 +736,7 @@ FIELD_NAMES = {
     "heart": "Heart rate", "locomotion": "Seated / on foot / EVA", "body_temp": "Body temperature",
     "out_temp": "Outside temperature", "pressure": "Pressure", "gravity": "Gravity (ZERO G)",
     "breathable": "Breathable air", "light_amp": "Light amplification",
+    "stopwatch": "Stopwatch", "flight_time": "Flight time (take-off to landing)",
 }
 
 
@@ -853,13 +872,13 @@ def render(settings, message, cx, now, failure=None):
         return st_alert(current_alert(message, cx, now, failure), label_override)
     if fid not in FIELDS:
         return st_button("FIELD?|" + fid[:8].upper(), "")
-    if status in ("no-game", "starting", "connected") or "frame" not in message:
+    if fid not in HUB_FIELDS and (status in ("no-game", "starting", "connected") or "frame" not in message):
         return BLANK                      # no telemetry: stay dark, the Alerts key says why
     group, label, getter, styles = FIELDS[fid]
     style = settings.get("style") or styles[0]
     if style not in styles:
         style = styles[0]
-    r = getter(message["frame"], cx)
+    r = getter(message.get("frame") or {}, cx)
     if r is None:
         name = label_override or label or field_name(fid).upper()
         why = {"Body": "—", "Environment": "—", "Turret": "NO TURRET"}.get(group, "NO SHIP")

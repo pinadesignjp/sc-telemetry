@@ -52,6 +52,7 @@ import callouts
 import deck
 import keys
 import sounds
+import timers
 import winsys
 from radar import RadarTracker
 
@@ -79,6 +80,7 @@ stats = {"frames": 0, "since": time.time(), "total": 0}
 # fps, pages, decks, recording (file or None), error (why the bridge couldn't start)
 hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
        "recording": None, "error": None}
+clock = timers.Timers()            # stopwatch + flight timer; the stopwatch survives the app's STOP / START
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
 origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
 # Who may connect, by Origin header. Browsers always send one, and any web page can open a websocket
@@ -226,7 +228,8 @@ def hub_state():
     return {"callout": {"audio": voice["enabled"], "muted": voice["muted"]},
             "height": None if h is None else round(h, 2), "warning": voice["warning"],
             "landed": voice["landed"], "gear_down": voice["gear_down"],
-            "radar": None if r is None else round(r, 2), "dropout": voice["dropout"]}
+            "radar": None if r is None else round(r, 2), "dropout": voice["dropout"],
+            "timers": clock.state(time.monotonic())}
 
 
 def track_voice(frame):
@@ -246,6 +249,27 @@ def track_voice(frame):
         _save_settings()
 
 
+def track_flight(frame):
+    """Run the flight timer on one frame."""
+    now = time.monotonic()
+    event = clock.flight.update(frame, now)
+    if event == "takeoff":
+        log("flight timer: take-off")
+    elif event:
+        log(f"flight timer: {'landed' if event == 'landing' else 'ended, no landing seen,'} "
+            f"after {timers.fmt(clock.flight.elapsed(now))}")
+
+
+async def push_hub():
+    """Send pages the hub section right away (a press changed something), even with no frames coming in."""
+    data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
+    for ws in list(clients):
+        try:
+            await ws.send(data)
+        except Exception:
+            pass
+
+
 async def set_muted(muted):
     voice["muted"] = voice["player"].muted = bool(muted)
     _save_settings()
@@ -256,12 +280,7 @@ async def set_muted(muted):
         check = callouts.CALLOUTS_ON if callouts.CALLOUTS_ON in have else (str(min(hs)) if hs else None)
         if check:
             voice["player"].play(check, test=True)
-    data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
-    for ws in list(clients):                              # pages see the change at once, even with no frames
-        try:
-            await ws.send(data)
-        except Exception:
-            pass
+    await push_hub()
 
 
 async def hub_op(ws, msg):
@@ -289,6 +308,10 @@ async def broadcast(message):
             track_voice(message["frame"])
         except Exception as e:                           # the voice must never stop the frames
             log(f"voice: {type(e).__name__}: {e}")
+        try:
+            track_flight(message["frame"])
+        except Exception as e:                           # nor may the timer
+            log(f"flight timer: {type(e).__name__}: {e}")
     else:
         voice.update(height=None, warning=None, radar_m=None, dropout=False)
     message["hub"] = hub_state()
@@ -631,14 +654,21 @@ async def handle_press(ws, action, ctx=None):
         log(f"press {action}: duplicate within {int(DEDUPE_S * 1000)} ms, ignored")
         return None
     last_press[action] = now
-    if action.startswith("key:"):                 # custom keys from the Stream Deck settings panel
+    if action.startswith("hub:"):                 # the hub's own (timers): no key involved, so demo / replay too
+        why = clock.action(action, now)
+        ok, bind = why is not None, None
+        why = why or "unknown action"
+        await push_hub()
+    elif action.startswith("key:"):               # custom keys from the Stream Deck settings panel
         bind = keys.custom_bind(action)
         if bind is None:
             log(f"press {action}: those keys don't parse")
             return False, "bad keys"
     else:
         bind = config["binds"].get(action)
-    if config["dry"]:
+    if action.startswith("hub:"):
+        pass                                      # done above
+    elif config["dry"]:
         ok, why = False, "dry run"
     elif not bind:
         ok, why = False, "unknown action"
@@ -698,6 +728,8 @@ def action_catalog(binds):
         out.append({"id": a, "name": name, "category": action_category(a), "bound": bound,
                     "keys": (b["combo"].upper() + (" (hold)" if b["mode"] == "hold" else "")) if bound else "unbound",
                     "source": "keybind"})              # "game" once 5.0's TriggerGameAction is used
+    out += [{"id": a, "name": name, "category": "Timers", "bound": True, "keys": "hub", "source": "hub"}
+            for a, name in timers.Timers.ACTIONS.items()]      # not game actions: nothing to bind
     return out
 
 
@@ -914,6 +946,7 @@ def _reset():
     latest = {"status": "starting"}
     clients.clear(); panels.clear(); last_press.clear(); origins.clear(); refused_logged.clear()
     stats.update(frames=0, since=time.time(), total=0)
+    clock.flight = timers.FlightTimer()            # demo and game flights don't mix
     probe["done"] = False
     hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
     deck.state.update(latest={"status": "starting"}, failure=None, situation=None, candidate=(None, 0.0))
@@ -936,6 +969,7 @@ async def _run(args, here):
     deck.log = log
     deck.BRIDGE_VERSION = VERSION
     deck.press_cb = handle_press
+    deck.cx.timers = lambda: clock.state(time.monotonic())
     deck.catalog_actions = lambda: action_catalog(config["binds"])
     deck.catalog_keynames = lambda: keys.KEY_NAMES
     config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
