@@ -21,7 +21,8 @@ KEEP_LEAD_S = 0.005       # keep this much before the first sound
 KEEP_TAIL_S = 0.05        # and this much after the last
 MIN_S, MAX_S = 0.1, 10.0
 
-LABELS = {"sink-rate": "Sink rate", "check-gear": "Check gear", callouts.CALLOUTS_ON: "Callouts on"}
+LABELS = {"sink-rate": "Sink rate", "check-gear": "Check gear", callouts.CALLOUTS_ON: "Callouts on",
+          callouts.TIMER_DONE: "Timer at zero"}
 
 
 def label(slot):

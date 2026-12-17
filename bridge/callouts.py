@@ -37,7 +37,8 @@ CHKGEAR_REPEAT_S = 4.0
 
 WARNINGS = ("sink-rate", "check-gear")
 CALLOUTS_ON = "callouts-on"   # spoken when the callouts are switched back on (fallback: the lowest callout)
-SLOTS = [str(h) for h in CALLOUTS] + list(WARNINGS) + [CALLOUTS_ON]
+TIMER_DONE = "timer-done"     # a countdown reached zero (timers.py)
+SLOTS = [str(h) for h in CALLOUTS] + list(WARNINGS) + [CALLOUTS_ON, TIMER_DONE]
 
 
 def callout_rearm(h):

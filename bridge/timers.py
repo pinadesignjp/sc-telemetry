@@ -5,6 +5,8 @@ timers, and reloading a page doesn't lose them. Like callouts.py: no I/O and no 
 time in seconds (any monotonic clock, or a recording's t).
 
 STOPWATCHES toggle() starts / stops it (it continues from where it stopped), reset() stops it and sets it to zero.
+            With a target (seconds) it's a countdown: clients show what's left, and due() reports zero once. It
+            keeps counting after that, so you can see how far over you are.
 FLIGHT      starts by itself on take-off and stops on landing, from is_landed:
   - A take-off only counts after TAKEOFF_HOLD_S off the ground (an elevator / pad can nudge is_landed). The time is
     counted from the moment it left the ground, not from when it was confirmed.
@@ -22,6 +24,7 @@ FLIGHT      starts by itself on take-off and stops on landing, from is_landed:
 TAKEOFF_HOLD_S = 10.0      # off the ground this long = a take-off (an elevator nudge lasted 5 s, real hops 19 s and up)
 MOVING_MS = 2.0            # m/s; take-off not seen: really flying above this (parked 0, an elevator nudge 0.7)
 LANDING_HOLD_S = 3.0       # on the ground this long = a landing
+COUNTDOWN_MIN = (1, 3, 5, 10, 15, 20, 30, 45, 60)      # what a deck key can count down from ("down5" = 5 minutes)
 AWAY_MAX_S = 1800.0        # not in the seat for longer than this: the flight is over
 
 
@@ -32,8 +35,16 @@ def fmt(seconds):
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def style_target(style):
+    """Seconds a key's style counts down from, 0 = counts up."""
+    m = style[4:] if (style or "").startswith("down") else ""
+    return int(m) * 60 if m.isdigit() else 0
+
+
 class Stopwatch:
     def __init__(self):
+        self.target = 0              # count down from this many seconds (0 = count up)
+        self._called = False         # zero was already reported
         self._kept = 0.0             # time from earlier runs
         self._since = None           # running since (None = stopped)
 
@@ -51,7 +62,19 @@ class Stopwatch:
             self._since = now
 
     def reset(self):
-        self._kept, self._since = 0.0, None
+        self._kept, self._since, self._called = 0.0, None, False
+
+    def set_target(self, seconds, now):
+        if seconds != self.target:
+            self.target = seconds
+            self._called = self.elapsed(now) >= seconds      # already past it: too late to call
+
+    def due(self, now):
+        """True once, when a countdown reaches zero."""
+        if not self.target or not self.running or self._called or self.elapsed(now) < self.target:
+            return False
+        self._called = True
+        return True
 
 
 class FlightTimer:
@@ -138,7 +161,8 @@ class Timers:
 
     STOPWATCHES = ("stopwatch", "stopwatch2", "stopwatch3")
     # id -> name in the Stream Deck's Tap / Hold lists. On a key that shows a stopwatch they mean that one (deck.py).
-    # Pages send {"press": id}, like a game action, with the stopwatch by name: "hub:stopwatch2.toggle".
+    # Pages send {"press": id}, like a game action, with the stopwatch by name: "hub:stopwatch2.toggle". "@300" at
+    # the end makes it count down from 300 s, "@0" count up; without it, it stays as it was.
     ACTIONS = {"hub:stopwatch.toggle": "Stopwatch start / stop", "hub:stopwatch.reset": "Stopwatch reset (as Hold: 0.8 s)"}
 
     def __init__(self):
@@ -146,19 +170,31 @@ class Timers:
         self.flight = FlightTimer()
 
     def action(self, action, now):
-        """Run "hub:<stopwatch>.toggle" / ".reset". Returns what happened (for the log), or None if it isn't one."""
+        """Run "hub:<stopwatch>.toggle" / ".reset" / ".target", with or without "@seconds". Returns what happened (for the log), or None if it isn't one."""
         name, _, verb = action.removeprefix("hub:").partition(".")
+        verb, _, target = verb.partition("@")
         sw = self.stopwatches.get(name)
-        if sw is not None and verb == "toggle":
+        if sw is None or (target and not (target.isdigit() and int(target) <= 86400)):
+            return None
+        if target:
+            sw.set_target(int(target), now)
+            if verb == "target":
+                return f"{name} counts " + (f"down from {fmt(sw.target)}" if sw.target else "up")
+        if verb == "toggle":
             sw.toggle(now)
             return f"{name} {'started' if sw.running else 'stopped'} at {fmt(sw.elapsed(now))}"
-        if sw is not None and verb == "reset":
+        if verb == "reset":
             sw.reset()
             return f"{name} reset"
         return None
 
+    def due(self, now):
+        """Names of the countdowns that just reached zero."""
+        return [name for name, sw in self.stopwatches.items() if sw.due(now)]
+
     def state(self, now):
         fl = self.flight.elapsed(now)
-        return {**{name: {"elapsed": round(sw.elapsed(now), 1), "running": sw.running}
+        return {**{name: {"elapsed": round(sw.elapsed(now), 1), "running": sw.running,
+                          "target": sw.target or None}
                    for name, sw in self.stopwatches.items()},
                 "flight": {"elapsed": None if fl is None else round(fl, 1), "running": self.flight.running}}

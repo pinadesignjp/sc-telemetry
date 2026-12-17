@@ -10,6 +10,7 @@ dim grey = off. Full-bleed yellow/red with black text = "look at me" (waiting / 
 """
 import math
 
+from timers import COUNTDOWN_MIN, style_target
 from timers import fmt as fmt_time
 
 # ---------------------------------------------------------------- look
@@ -512,6 +513,7 @@ def _timer(key):
         tone = "good" if t.get("running") else ("normal" if secs > 0 else "off")
         r = Reading(text=fmt_time(secs), tone=tone)
         r.size = _fit(r.text, TIMER_SIZES)
+        r.value = secs
         return r
     return f
 
@@ -657,6 +659,20 @@ def st_gear(r, label, hint, now):
     return _svg(boxes + _t(72, 108, r.text, 26, color, 700) + _hint(hint))
 
 
+def _st_down(target):
+    """A stopwatch shown as what's left of target seconds: amber for the last 10, then red and counting over."""
+    def st(r, label, hint, now):
+        left = target - (r.value or 0.0)
+        r.text = fmt_time(math.ceil(left)) if left > 0 else "+" + fmt_time(-left)
+        r.size = _fit(r.text, TIMER_SIZES)
+        if left <= 0:
+            r.tone = "warn"
+        elif left <= 10 and r.tone == "good":
+            r.tone = "caution"
+        return st_value(r, label, hint, now)
+    return st
+
+
 STYLES = {
     "value": ("Big number", st_value),
     "bar": ("Number + bar", st_bar),
@@ -667,6 +683,8 @@ STYLES = {
     "stacked": ("Two values, stacked", st_stacked),
     "arrow": ("Arrow only", st_arrow),
     "gear": ("Gear lights", st_gear),
+    "up": ("Count up", st_value),
+    **{f"down{m}": (f"Count down from {m} min", _st_down(style_target(f"down{m}"))) for m in COUNTDOWN_MIN},
 }
 
 
@@ -682,6 +700,7 @@ def st_button(label, hint):
 # ---------------------------------------------------------------- field registry
 # id: (group, label shown on the key, getter, styles (first = default))
 NUM, TOG = ["value", "status"], ["twostate", "annunciator", "status"]
+COUNT = ["up"] + [f"down{m}" for m in COUNTDOWN_MIN]
 FIELDS = {
     "none":         ("General", "",         None,                    ["button"]),
     "alerts":       ("General", "ALERTS",   None,                    ["alert"]),
@@ -726,9 +745,9 @@ FIELDS = {
     "gravity":      ("Environment", "GRAVITY", f_gravity,            ["value"]),
     "breathable":   ("Environment", "AIR",  f_breathable,            ["twostate", "annunciator", "status"]),
     "light_amp":    ("Turret", "LIGHT AMP", f_light_amp,             TOG),
-    "stopwatch":    ("Timers", "STOPWATCH", _timer("stopwatch"),     NUM),
-    "stopwatch2":   ("Timers", "STOPWATCH 2", _timer("stopwatch2"),  NUM),
-    "stopwatch3":   ("Timers", "STOPWATCH 3", _timer("stopwatch3"),  NUM),
+    "stopwatch":    ("Timers", "STOPWATCH", _timer("stopwatch"),     COUNT),
+    "stopwatch2":   ("Timers", "STOPWATCH 2", _timer("stopwatch2"),  COUNT),
+    "stopwatch3":   ("Timers", "STOPWATCH 3", _timer("stopwatch3"),  COUNT),
     "flight_time":  ("Timers", "FLT TIME",  _timer("flight"),        NUM),
 }
 HUB_FIELDS = {"stopwatch", "stopwatch2", "stopwatch3"}              # the hub's own: shown with or without telemetry

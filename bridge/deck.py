@@ -45,7 +45,7 @@ import json
 import time
 
 import faces
-from timers import Timers
+from timers import Timers, style_target
 
 PROTO = 3
 BRIDGE_VERSION = "?"           # set by bridge.py
@@ -165,7 +165,11 @@ async def message(ws, msg):
         d["keys"][ctx] = {"settings": settings, "coords": msg.get("coords"), "kind": kind,
                           "svg": None, "sent": 0.0, "overlay": None, "down_at": None, "held": False,
                           "hold_task": old.get("hold_task"), "state": None}
-        await _update_key(ws, ctx, d["keys"][ctx], force=True)
+        new, was = d["keys"][ctx], old.get("settings")
+        if (was and kind == "key" and settings["field"] in Timers.STOPWATCHES and press_cb is not None
+                and (was.get("field"), was.get("style")) != (settings["field"], settings["style"])):
+            await press_cb(ws, _own_stopwatch(new, "hub:stopwatch.target"), ctx)   # set up differently while it runs
+        await _update_key(ws, ctx, new, force=True)
     elif kind == "disappear" and ctx:
         if key and key.get("hold_task"):
             key["hold_task"].cancel()
@@ -215,11 +219,13 @@ async def _up(ws, ctx, key):
 
 
 def _own_stopwatch(key, action):
-    """Start / stop and reset act on the stopwatch the key shows (the first one on any other key)."""
-    shown = key["settings"].get("field")
-    if action.startswith("hub:stopwatch.") and shown in Timers.STOPWATCHES:
-        return action.replace("stopwatch", shown, 1)
-    return action
+    """Start / stop and reset act on the stopwatch the key shows (the first one on any other key). Starting it also
+    sets it to count up or down, as the key's style says."""
+    s = key["settings"]
+    if not action.startswith("hub:stopwatch.") or s.get("field") not in Timers.STOPWATCHES:
+        return action
+    action = action.replace("stopwatch", s["field"], 1)
+    return f"{action}@{style_target(s.get('style'))}" if action.endswith((".toggle", ".target")) else action
 
 
 async def _fire(ws, ctx, key, action):

@@ -260,6 +260,25 @@ def track_flight(frame):
             f"after {timers.fmt(clock.flight.elapsed(now))}")
 
 
+TIMER_WAIT_S = 3.0               # a countdown's voice waits this long for a callout / warning to finish
+
+
+async def timer_loop():
+    """Speak when a countdown reaches zero. Runs without the game, so it can't hang on frames."""
+    say_by = None                                         # zero reached, still to be said: no later than this
+    while True:
+        await asyncio.sleep(0.1)
+        now = time.monotonic()
+        for name in clock.due(now):
+            log(f"{name}: countdown at zero")
+            say_by = now + TIMER_WAIT_S
+        player = voice["player"]
+        if say_by is not None and (now > say_by or not player.busy()):
+            say_by = None
+            if voice["enabled"]:
+                player.play(callouts.TIMER_DONE)          # no sound for it, or muted: stays silent
+
+
 async def push_hub():
     """Send pages the hub section right away (a press changed something), even with no frames coming in."""
     data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
@@ -1008,7 +1027,7 @@ async def _run(args, here):
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, *mods))
-        await asyncio.gather(source, report(), status_loop(), deck.ticker())
+        await asyncio.gather(source, report(), status_loop(), timer_loop(), deck.ticker())
     finally:
         await server.__aexit__(None, None, None)
 

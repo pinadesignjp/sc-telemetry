@@ -75,6 +75,10 @@ The timers run in the app, so every deck and screen shows the same time:
   running, white = stopped. Tap and Hold act on the stopwatch the key shows, so for another one just copy the key and
   change **Shows**; keys showing the same one always match. Name it with **Label** (COMBAT, MINING...).
   They work without the game, too, and keep running through STOP and START.
+- **Countdown** — a stopwatch key's **Style** can also be *Count down from* 1 to 60 minutes. Tap starts and pauses it, hold
+  puts it back to the full time. Amber = the last 10 seconds; at zero the app says so, the key turns red and counts how
+  far over you are. The voice is the *Timer at zero* sound in the app's **Sounds** list (silent until it has a WAV) and
+  follows the callouts' Mute.
 - **Shows: Flight time** — starts by itself on take-off and stops at touchdown; the last flight's time stays until the
   next take-off. Short hops off the ground (under 10 s) and bounces don't count. While you're out of the seat the time
   holds (white); sit back down in the same ship, still in the air, and it carries on with the time away included.
