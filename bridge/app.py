@@ -51,6 +51,8 @@ TEXT, LABEL, DIM, OFF = "#e6efe8", "#9fb8a4", "#6a7c6f", "#3a463c"
 GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
 
 DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False,
+                    # Star Citizen 5.0's telemetry passphrase (Options > FOIP); sent to the game, never logged
+                    "game_passphrase": "",
                     # cockpit windows: open with START / DEMO. Which windows, displays and screens: the cockpit
                     # layout (bridge.py). panel_display / panel_size: the single panel's display before windows
                     # existed, moved into the layout once (App._migrate_panel_display)
@@ -342,6 +344,8 @@ class App:
             return ["--fake"]
         s = self.store.settings
         argv = ["--sc-dir", s["sc_dir"], "--channel", s["channel"]]
+        if s.get("game_passphrase"):
+            argv += ["--passphrase", s["game_passphrase"]]    # in-process (hub.py): no command line to leak from
         if record:
             argv += ["--record", record]
         return argv
@@ -566,7 +570,9 @@ class App:
             light.set(RED if h["error"] else OFF); value.configure(text="ERROR" if h["error"] else "STOPPED")
 
         light, value = self.status["GAME"]
-        if running and h["mode"] == "game":
+        if running and h["mode"] == "game" and h.get("auth"):
+            light.set(RED); value.configure(text="PASSPHRASE")
+        elif running and h["mode"] == "game":
             state = {"live": (GREEN, "LIVE"), "connected": (AMBER, "SPAWN IN"), "no-game": (AMBER, "WAITING")}
             c, t = state.get(h["game"], (AMBER, "WAITING"))
             light.set(c); value.configure(text=t)
@@ -584,7 +590,8 @@ class App:
         self.b_stop.configure(state="normal" if running and not self.busy else "disabled")
         self.b_start.configure(state="disabled" if self.busy or (running and h["mode"] == "game") else "normal")
         self.b_demo.configure(state="disabled" if self.busy or (running and h["mode"] == "demo") else "normal")
-        self.hint.configure(text=self._hint(running, h), fg=RED if (h["error"] and not running) else DIM)
+        self.hint.configure(text=self._hint(running, h),
+                            fg=RED if (h["error"] and not running) or (running and h.get("auth")) else DIM)
 
         installed = winsys.streamdeck_plugin_installed(PLUGIN_ID)
         if running and h["decks"]:
@@ -658,6 +665,12 @@ class App:
             return f"Recording to {os.path.basename(h['recording'])} - press REC ● STOP to finish it."
         if h["mode"] == "demo":
             return "Demo data: the deck moves without the game. Keys don't press anything in demo mode."
+        if h.get("auth") == "missing":
+            return ("Star Citizen wants its telemetry passphrase: in SC, Options > FOIP > Game Telemetry Passphrase "
+                    "(click it to copy), then Settings > Game passphrase > Paste.")
+        if h.get("auth") == "wrong":
+            return ("Star Citizen refused the passphrase (changed or regenerated?). Copy it again in SC: Options > FOIP, "
+                    "then Settings > Game passphrase > Paste.")
         if h["game"] == "no-game":
             telem = winsys.telemetry_enabled()
             if telem is False:
@@ -1302,6 +1315,21 @@ class Settings:
             tk.Radiobutton(row, text=ch, value=ch, variable=self.channel, font=f, fg=TEXT, bg=BG, highlightthickness=0,
                            selectcolor=PANEL, activebackground=BG, activeforeground=TEXT).pack(side="left", padx=(0, 12))
 
+        label("GAME PASSPHRASE (Star Citizen 5.0: Options > FOIP > Game Telemetry Passphrase)")
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14)
+        self.passphrase = tk.StringVar(value=s.get("game_passphrase", ""))
+        self.pp_entry = tk.Entry(row, textvariable=self.passphrase, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT,
+                                 relief="flat", highlightthickness=1, highlightbackground=LINE, width=40, show="\u2022")
+        self.pp_entry.pack(side="left", ipady=4)
+        flat_button(row, "Paste", self.paste_passphrase, fs).pack(side="left", padx=(6, 0))
+        self.pp_show = tk.BooleanVar(value=False)
+        tk.Checkbutton(row, text="show", variable=self.pp_show, command=self._show_passphrase, font=fs, fg=TEXT, bg=BG,
+                       selectcolor=PANEL, highlightthickness=0, activebackground=BG, activeforeground=TEXT
+                       ).pack(side="left", padx=(6, 0))
+        tk.Label(w, text="Leave empty for Star Citizen 4.x. If you regenerate it in the game, paste the new one here.",
+                 font=fs, fg=DIM, bg=BG).pack(anchor="w", padx=14, pady=(2, 0))
+
         label("STARTING")
         self.autostart = tk.BooleanVar(value=bool(s.get("autostart_bridge")))
         self.with_windows = tk.BooleanVar(value=winsys.start_with_windows())
@@ -1330,6 +1358,17 @@ class Settings:
         flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
         self.note = tk.Label(row, text="", font=fs, fg=DIM, bg=BG)
         self.note.pack(side="left")
+
+    def paste_passphrase(self):
+        try:
+            text = self.w.clipboard_get()
+        except tk.TclError:
+            self.note.configure(text="the clipboard is empty", fg=AMBER)
+            return
+        self.passphrase.set(text.strip())
+
+    def _show_passphrase(self):
+        self.pp_entry.configure(show="" if self.pp_show.get() else "\u2022")
 
     def browse(self):
         d = filedialog.askdirectory(parent=self.w, initialdir=self.sc_dir.get() or "C:\\")
@@ -1360,9 +1399,11 @@ class Settings:
 
     def save(self):
         s = self.app.store.settings
-        changed = (s["sc_dir"], s["channel"]) != (self.sc_dir.get().strip(), self.channel.get())
+        passphrase = self.passphrase.get().strip()
+        changed = ((s["sc_dir"], s["channel"], s.get("game_passphrase", ""))
+                   != (self.sc_dir.get().strip(), self.channel.get(), passphrase))
         s.update(sc_dir=self.sc_dir.get().strip() or keys.SC_DIR_DEFAULT, channel=self.channel.get(),
-                 autostart_bridge=bool(self.autostart.get()))
+                 game_passphrase=passphrase, autostart_bridge=bool(self.autostart.get()))
         try:
             self.app.store.save()
         except OSError as e:

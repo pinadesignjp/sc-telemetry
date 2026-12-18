@@ -31,6 +31,8 @@ Options:
     --loop N                     replay only N seconds from --start, over and over (photo mode)
     --freeze                     hold the single frame at --start (still photo mode)
     --no-voice                   don't speak callouts/warnings here (pages play their own, as before)
+    --passphrase TEXT            Star Citizen 5.0's telemetry passphrase (Options > FOIP > Game Telemetry
+                                 Passphrase). Or set SC_TELEMETRY_PASSPHRASE. Never logged or recorded.
     --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
                                  By default only native programs and file:// pages may connect.
 Stop with Ctrl+C.
@@ -69,7 +71,7 @@ VERSION = "0.7.1"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
-config = {"dry": False, "binds": {}}
+config = {"dry": False, "binds": {}, "passphrase": ""}
 press_lock = None                  # asyncio.Lock, made in run(): one keypress sequence at a time
 recorder = {"file": None, "last": 0.0, "every": 0.2, "n": 0}
 last_press = {}                    # action -> time; the same action twice within DEDUPE_S counts once
@@ -77,9 +79,10 @@ DEDUPE_S = 0.25                    # (two open panel pages would otherwise both 
 latest = {"status": "starting"}        # last message sent, so a page that connects late gets it at once
 stats = {"frames": 0, "since": time.time(), "total": 0}
 # what the app shows: running, mode (game / demo / replay), game (no-game / connected / live),
-# fps, pages, decks, recording (file or None), error (why the bridge couldn't start)
+# fps, pages, decks, recording (file or None), error (why the bridge couldn't start),
+# auth (5.0: None = fine / not asked, "missing" = the game wants a passphrase, "wrong" = it refused ours)
 hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
-       "recording": None, "error": None}
+       "recording": None, "error": None, "auth": None}
 clock = timers.Timers()            # stopwatches + flight timer; the stopwatches survive the app's STOP / START
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
 origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
@@ -753,24 +756,31 @@ def action_catalog(binds):
 
 
 ACTIONS_FILE = "game-actions.json"       # the game's own action list (5.0+), saved by probe_actions()
-probe = {"done": False}
+probe = {"done": False, "why": None}
 
 
-async def probe_actions(stub, pb):
+async def probe_actions(stub, pb, metadata=None):
     """Ask the game for its triggerable actions (new in the 5.0 telemetry) and save the list.
 
-    4.x doesn't have the call and answers UNIMPLEMENTED; that's fine and logged once. The day 5.0
-    telemetry is live, every bridge saves the real names and categories without anyone asking."""
+    4.x doesn't have the call and answers UNIMPLEMENTED; that's logged once and not asked again this run.
+    Any other failure (5.0 without the right passphrase, a timeout) is tried again on the next connect,
+    so the list still arrives once the passphrase is fixed."""
     if probe["done"] or not hasattr(pb, "ListTriggerableActionsRequest"):
         return
-    probe["done"] = True                         # once per bridge run is plenty
     try:
-        reply = await stub.ListTriggerableActions(pb.ListTriggerableActionsRequest(), timeout=5)
+        reply = await stub.ListTriggerableActions(pb.ListTriggerableActionsRequest(), timeout=5,
+                                                  metadata=metadata)
     except Exception as e:
         code = getattr(e, "code", lambda: None)()
         why = code.name if code is not None else type(e).__name__
-        log(f"game action list: not offered by this game version ({why})")
+        if why == "UNIMPLEMENTED":
+            probe["done"] = True
+            log("game action list: not offered by this game version (UNIMPLEMENTED)")
+        elif why != probe["why"] and why != "UNAUTHENTICATED":     # passphrase trouble: the stream says it
+            log(f"game action list: not fetched ({why}), will try again on the next connect")
+        probe["why"] = why
         return
+    probe["done"] = True                         # once per bridge run is plenty
     actions = [{"action_name": a.action_name, "category": a.category, "holdable": a.holdable}
                for a in reply.actions]
     try:
@@ -784,12 +794,22 @@ async def probe_actions(stub, pb):
         log(f"game action list: {len(actions)} actions, couldn't save them ({e})")
 
 
+def auth_metadata():
+    """gRPC metadata for Star Citizen 5.0's telemetry passphrase (none = 4.x style, no header)."""
+    pp = config.get("passphrase") or ""
+    return (("authorization", f"Bearer {pp}"),) if pp else None
+
+
+AUTH_HELP = "copy it in Star Citizen: Options > FOIP > Game Telemetry Passphrase (click it), then paste it into the app's Settings"
+
+
 async def game_loop(address, pb, pb_grpc):
     import grpc
     from google.protobuf.json_format import MessageToDict
 
     said_waiting = False
     while True:
+        pause = 3
         try:
             async with grpc.aio.insecure_channel(address) as channel:
                 try:
@@ -801,12 +821,17 @@ async def game_loop(address, pb, pb_grpc):
                         said_waiting = True
                     continue
                 said_waiting = False
+                md = auth_metadata()
                 stub = pb_grpc.GameTelemetryServiceStub(channel)
-                await probe_actions(stub, pb)
-                call = stub.TelemetryStream(pb.TelemetryStreamRequest())
-                await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
-                log(f"connected to the game at {address}")
+                await probe_actions(stub, pb, md)
+                call = stub.TelemetryStream(pb.TelemetryStreamRequest(), metadata=md)
+                if not hub["auth"]:              # while the passphrase is refused, don't say this every retry
+                    await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
+                    log(f"connected to the game at {address}")
                 async for frame in call:
+                    if hub["auth"]:
+                        hub["auth"] = None
+                        log("passphrase accepted - telemetry is flowing")
                     _count()
                     d = MessageToDict(frame, preserving_proto_field_name=True)
                     record(d)
@@ -815,10 +840,19 @@ async def game_loop(address, pb, pb_grpc):
         except Exception as e:
             code = getattr(e, "code", lambda: None)()
             why = code.name if code is not None else type(e).__name__
-            await broadcast({"status": "no-game", "note": why})
-            if why != "UNAVAILABLE":
-                log(f"stream error: {why}: {e}")
-        await asyncio.sleep(3)          # game not running / not spawned yet: try again
+            if why == "UNAUTHENTICATED":         # 5.0: no or wrong 'authorization: Bearer <passphrase>'
+                state = "wrong" if config.get("passphrase") else "missing"
+                if hub["auth"] != state:
+                    log("the game wants its telemetry passphrase - " + AUTH_HELP if state == "missing" else
+                        "the game refused the passphrase (changed or regenerated in SC?) - " + AUTH_HELP)
+                hub["auth"] = state
+                await broadcast({"status": "no-game", "note": "passphrase"})
+                pause = 5
+            else:
+                await broadcast({"status": "no-game", "note": why})
+                if why != "UNAVAILABLE":
+                    log(f"stream error: {why}: {e}")
+        await asyncio.sleep(pause)      # game not running / not spawned yet / passphrase refused: try again
 
 
 async def fake_loop():
@@ -954,6 +988,7 @@ def parse_args(argv=None):
     ap.add_argument("--loop", type=float, default=0.0)
     ap.add_argument("--freeze", action="store_true")
     ap.add_argument("--no-voice", action="store_true")              # pages play callouts themselves
+    ap.add_argument("--passphrase", default=None)                   # SC 5.0 telemetry passphrase (secret: never logged)
     ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
     return ap.parse_args(argv)
 
@@ -966,8 +1001,8 @@ def _reset():
     clients.clear(); panels.clear(); last_press.clear(); origins.clear(); refused_logged.clear()
     stats.update(frames=0, since=time.time(), total=0)
     clock.flight = timers.FlightTimer()            # demo and game flights don't mix
-    probe["done"] = False
-    hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None)
+    probe.update(done=False, why=None)
+    hub.update(running=False, mode=None, game=None, fps=0.0, pages=0, decks=0, recording=None, error=None, auth=None)
     deck.state.update(latest={"status": "starting"}, failure=None, situation=None, candidate=(None, 0.0))
 
 
@@ -980,7 +1015,7 @@ async def run(args):
         await _run(args, here)
     finally:
         stop_recording()
-        hub.update(running=False, game=None, fps=0.0, pages=0, decks=0)
+        hub.update(running=False, game=None, fps=0.0, pages=0, decks=0, auth=None)
 
 
 async def _run(args, here):
@@ -992,6 +1027,7 @@ async def _run(args, here):
     deck.catalog_actions = lambda: action_catalog(config["binds"])
     deck.catalog_keynames = lambda: keys.KEY_NAMES
     config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
+    config["passphrase"] = (getattr(args, "passphrase", None) or os.environ.get("SC_TELEMETRY_PASSPHRASE", "")).strip()
     allowed_origins.clear()
     allowed_origins.update(ALLOWED_ORIGINS, getattr(args, "allow_origin", None) or [])
     allowed_origins.update({f"http://127.0.0.1:{args.port}", f"http://localhost:{args.port}"})   # pages we serve ourselves
