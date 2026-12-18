@@ -409,7 +409,8 @@ class App:
                 "python": s.get("ffb_python") or "py", "stop_mode": s.get("ffb_stop_mode") or "leave",
                 "kind": s.get("ffb_kind") or "script", "program": s.get("ffb_program") or "",
                 "program_args": s.get("ffb_program_args") or "", "program_log": s.get("ffb_program_log") or "",
-                "quit_args": s.get("ffb_program_quit_args") or ""}
+                "quit_args": s.get("ffb_program_quit_args") or "",
+                "passphrase": s.get("game_passphrase") or ""}     # handed over as SC_TELEMETRY_PASSPHRASE
 
     def start_ffb(self):
         err = self.ffb.start(self.ffb_config())

@@ -117,6 +117,15 @@ def end_process_tree(pid):
         os.kill(pid, 15)
 
 
+def child_env(cfg):
+    """The environment for the FFB script / program: ours, plus Star Citizen 5.0's telemetry passphrase as
+    SC_TELEMETRY_PASSPHRASE (an environment variable, not an argument: never on a command line or in a log)."""
+    env = dict(os.environ)
+    if cfg.get("passphrase"):
+        env["SC_TELEMETRY_PASSPHRASE"] = cfg["passphrase"]
+    return env
+
+
 class FfbRunner:
     def __init__(self, game_up, log=print, log_path=None):
         self.game_up = game_up            # callable: is the game's telemetry up right now?
@@ -284,7 +293,7 @@ class FfbRunner:
             try:
                 subprocess.Popen(cmd, cwd=os.path.dirname(self.program) or None, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags,
-                                 start_new_session=not IS_WINDOWS)
+                                 start_new_session=not IS_WINDOWS, env=child_env(cfg))
             except OSError as e:
                 self.state, self.note = "error", f"couldn't start {name}: {e}"
                 self.log(f"ffb: {self.note}")
@@ -375,7 +384,7 @@ class FfbRunner:
             start_at = out.tell() if out else 0
             self.proc = subprocess.Popen(cmd, cwd=cfg["dir"], stdout=out or subprocess.DEVNULL,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env=child_env(cfg))
         except OSError as e:
             self.state, self.note = "error", f"couldn't start {cfg['script']}: {e}"
             self.log(f"ffb: {self.note}")
