@@ -53,6 +53,8 @@ GREEN, AMBER, RED = "#3cff6e", "#ffb000", "#ff4040"
 DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart_bridge": False,
                     # Star Citizen 5.0's telemetry passphrase (Options > FOIP); sent to the game, never logged
                     "game_passphrase": "",
+                    # Stream Deck module: off = the hub turns our plugin away (for another Stream Deck plugin)
+                    "deck_enabled": True,
                     # cockpit windows: open with START / DEMO. Which windows, displays and screens: the cockpit
                     # layout (bridge.py). panel_display / panel_size: the single panel's display before windows
                     # existed, moved into the layout once (App._migrate_panel_display)
@@ -263,10 +265,10 @@ class App:
                                    wraplength=300)
         self.deck_state.pack(anchor="w")
         self.plugin_file = find_plugin()
+        self.b_deck = flat_button(deck_row, "Turn off", self.toggle_deck, self.f_small, width=8)
+        self.b_deck.pack(side="right", padx=(4, 10))
         self.b_plugin = flat_button(deck_row, "Install plugin", self.install_plugin, self.f_small)
-        self.b_plugin.pack(side="right", padx=(4, 10))
-        if not self.plugin_file:
-            self.b_plugin.configure(state="disabled")
+        self.b_plugin.pack(side="right", padx=(4, 0))
 
         panel_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
         panel_row.pack(fill="x", pady=(6, 0))
@@ -340,12 +342,14 @@ class App:
 
     # ---------------------------------------------------------------- actions
     def _argv(self, demo=False, record=None):
-        if demo:
-            return ["--fake"]
         s = self.store.settings
+        if demo:
+            return ["--fake"] + ([] if s.get("deck_enabled", True) else ["--no-deck"])
         argv = ["--sc-dir", s["sc_dir"], "--channel", s["channel"]]
         if s.get("game_passphrase"):
-            argv += ["--passphrase", s["game_passphrase"]]    # in-process (hub.py): no command line to leak from
+            argv += ["--passphrase", s["game_passphrase"]]
+        if not s.get("deck_enabled", True):
+            argv += ["--no-deck"]    # in-process (hub.py): no command line to leak from
         if record:
             argv += ["--record", record]
         return argv
@@ -539,6 +543,19 @@ class App:
         elif not self.hub.running:
             self._restart(self._argv(record=self._new_recording()))
 
+    def toggle_deck(self):
+        """Stream Deck module on / off. Off: the hub turns our plugin away and stops nagging about it."""
+        s = self.store.settings
+        s["deck_enabled"] = not s.get("deck_enabled", True)
+        try:
+            self.store.save()
+        except OSError as e:
+            self._log_line(f"couldn't save the Stream Deck setting: {e}")
+        self._log_line(f"Stream Deck module turned {'on' if s['deck_enabled'] else 'off'}")
+        if self.hub.running and bridge.hub["mode"] in ("game", "demo"):
+            self._log_line("restarting the bridge to use it")
+            self._restart(self._argv(demo=bridge.hub["mode"] == "demo"))
+
     def install_plugin(self):
         self._log_line("opening the plugin file - the Stream Deck app asks to install it")
         winsys.open_path(self.plugin_file)
@@ -594,8 +611,15 @@ class App:
         self.hint.configure(text=self._hint(running, h),
                             fg=RED if (h["error"] and not running) or (running and h.get("auth")) else DIM)
 
+        deck_on = self.store.settings.get("deck_enabled", True)
+        self.b_deck.configure(text="Turn off" if deck_on else "Turn on", state="disabled" if self.busy else "normal")
+        self.b_plugin.configure(state="normal" if deck_on and self.plugin_file else "disabled")
         installed = winsys.streamdeck_plugin_installed(PLUGIN_ID)
-        if running and h["decks"]:
+        if not deck_on:
+            self.deck_light.set(OFF)
+            self.deck_state.configure(text="off - the hub doesn't serve its Stream Deck plugin "
+                                           "(Turn on to use it again)")
+        elif running and h["decks"]:
             self.deck_light.set(GREEN)
             self.deck_state.configure(text=f"{h['decks']} Stream Deck plugin connection(s)" if h["decks"] > 1
                                       else "Stream Deck connected")

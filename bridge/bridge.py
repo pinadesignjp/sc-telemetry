@@ -33,6 +33,8 @@ Options:
     --loop N                     replay only N seconds from --start, over and over (photo mode)
     --freeze                     hold the single frame at --start (still photo mode)
     --no-voice                   don't speak callouts/warnings here (pages play their own, as before)
+    --no-deck                    Stream Deck module off: our Stream Deck plugin is turned away (for players who
+                                 use another Stream Deck plugin, e.g. the official one)
     --passphrase TEXT            Star Citizen 5.0's telemetry passphrase (Options > FOIP > Game Telemetry
                                  Passphrase). Or set SC_TELEMETRY_PASSPHRASE. Never logged or recorded.
     --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
@@ -74,7 +76,7 @@ VERSION = "0.7.1"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
-config = {"dry": False, "binds": {}, "passphrase": ""}
+config = {"dry": False, "binds": {}, "passphrase": "", "deck": True, "deck_refused": False}
 press_lock = None                  # asyncio.Lock, made in run(): one keypress sequence at a time
 recorder = {"file": None, "last": 0.0, "every": 0.2, "n": 0}
 last_press = {}                    # action -> time; the same action twice within DEDUPE_S counts once
@@ -352,7 +354,8 @@ async def broadcast(message):
                 dead.append(ws)
         for ws in dead:
             clients.discard(ws)
-    await deck.update(message)              # Stream Decks get rendered key faces, not frames
+    if config["deck"]:
+        await deck.update(message)          # Stream Decks get rendered key faces, not frames
 
 
 def origin_of(ws):
@@ -610,6 +613,14 @@ async def page_messages(ws):
         if "op" in msg:                                  # protocol ops (first: callout mute)
             await hub_op(ws, msg)
             continue
+        if not config["deck"] and (msg.get("hello") == "streamdeck" or "catalog" in msg or "deck" in msg):
+            clients.discard(ws)                          # Stream Deck module off: turn the plugin away
+            if not config["deck_refused"]:
+                log("our Stream Deck plugin tried to connect - the Stream Deck module is off (app: Stream Deck > "
+                    "Turn on), so it was turned away")
+                config["deck_refused"] = True
+            await ws.close(1008, "stream deck module off")
+            return
         if msg.get("hello") == "streamdeck":             # a Stream Deck plugin, not an MFD page
             clients.discard(ws)
             log_origin(ws, "stream deck plugin")
@@ -1032,6 +1043,7 @@ def parse_args(argv=None):
     ap.add_argument("--loop", type=float, default=0.0)
     ap.add_argument("--freeze", action="store_true")
     ap.add_argument("--no-voice", action="store_true")              # pages play callouts themselves
+    ap.add_argument("--no-deck", action="store_true")              # Stream Deck module off
     ap.add_argument("--passphrase", default=None)                   # SC 5.0 telemetry passphrase (secret: never logged)
     ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
     return ap.parse_args(argv)
@@ -1071,6 +1083,10 @@ async def _run(args, here):
     deck.catalog_actions = lambda: action_catalog(config["binds"])
     deck.catalog_keynames = lambda: keys.KEY_NAMES
     config["dry"] = args.dry_run or bool(args.replay) or args.fake    # replays and fakes never press keys
+    config["deck"] = not getattr(args, "no_deck", False)
+    config["deck_refused"] = False
+    if not config["deck"]:
+        log("Stream Deck module off: the hub won't serve a Stream Deck plugin")
     config["passphrase"] = (getattr(args, "passphrase", None) or os.environ.get("SC_TELEMETRY_PASSPHRASE", "")).strip()
     allowed_origins.clear()
     allowed_origins.update(ALLOWED_ORIGINS, getattr(args, "allow_origin", None) or [])
@@ -1102,7 +1118,8 @@ async def _run(args, here):
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, args))
-        await asyncio.gather(source, report(), status_loop(), timer_loop(), deck.ticker())
+        await asyncio.gather(source, report(), status_loop(), timer_loop(),
+                             *([deck.ticker()] if config["deck"] else []))
     finally:
         await server.__aexit__(None, None, None)
 
