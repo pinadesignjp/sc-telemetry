@@ -19,7 +19,8 @@ The MFD panel is also served over http on the same port: http://127.0.0.1:8765/m
 Options:
     --game 127.0.0.1:2942        where the game's telemetry server is
     --port 8765                  websocket port the pages connect to (ws://127.0.0.1:8765)
-    --proto-dir PATH             folder with sc_telemetry_v1_pb2*.py (default: bridge\\proto)
+    --schema FILE                use this telemetry schema (a descriptor set, e.g. from schema.py) instead of
+                                 reading it from the game's StarCitizen.exe (the default; see schema.py)
     --channel LIVE               which install's actionmaps.xml to read (LIVE / PTU)
     --sc-dir PATH                Star Citizen install folder, if not the default
                                  (C:\\Program Files\\Roberts Space Industries\\StarCitizen)
@@ -53,6 +54,7 @@ import audio
 import callouts
 import deck
 import keys
+import schema
 import sounds
 import timers
 import winsys
@@ -629,27 +631,57 @@ async def page_messages(ws):
             await handle_press(ws, str(msg["press"]), msg.get("ctx"))
 
 
-def find_proto_dir(here):
-    """The bridge's own copy first (bridge\\proto), then the old reference-repo locations."""
-    for d in (os.path.join(here, "proto"),
-              os.path.join(here, "..", "_sc-telemetry-api-main"),
-              os.path.join(here, "..", "sc-telemetry-api-main")):
-        if os.path.exists(os.path.join(d, "sc_telemetry_v1_pb2.py")):
-            return d
-    return os.path.join(here, "proto")             # not found: load_proto() explains where it looked
+# the telemetry schema in use, read from the game (schema.py); exe = the game it came from, until the game goes away
+game_schema = {"schema": None, "said": None, "exe": None}
 
 
-def load_proto(proto_dir):
-    """Import the generated schema modules, or return None with a readable message."""
-    sys.path.insert(0, os.path.abspath(proto_dir))
+def get_schema(args):
+    """The game's telemetry schema: --schema FILE, or read from the StarCitizen.exe that is running (else the one
+    in the Settings channel's folder), cached per game build. None if there's none to be had (logged once)."""
+    if getattr(args, "schema", None):
+        try:
+            with open(args.schema, "rb") as f:
+                sch = schema.Schema(f.read(), source=args.schema)
+        except Exception as e:
+            return _schema_problem(f"can't use --schema {args.schema} ({e})")
+        return sch
+    exe = game_schema["exe"]                     # found once per game session (asking Windows takes a moment)
+    if not exe:
+        exe = winsys.running_exe("StarCitizen.exe") or schema.game_exe(args.sc_dir or keys.SC_DIR_DEFAULT,
+                                                                         args.channel)
+        game_schema["exe"] = exe
+    cur = game_schema["schema"]
+    if cur is not None and cur.source == exe and _same_build(cur, exe):
+        return cur
+    reasons = []
+    sch = schema.load(exe, os.path.join(winsys.data_dir(), "schema"), log=reasons.append)
+    for r in reasons:
+        if r.startswith("telemetry schema read from"):
+            log(r)
+    if sch is None:
+        return _schema_problem("; ".join(reasons) or f"no telemetry schema in {exe}")
+    sch.stat = _stat(exe)
+    game_schema.update(schema=sch, said=None)
+    return sch
+
+
+def _stat(path):
     try:
-        import sc_telemetry_v1_pb2 as pb
-        import sc_telemetry_v1_pb2_grpc as pb_grpc
-    except ImportError as e:
-        log(f"can't load the telemetry schema from {os.path.abspath(proto_dir)} ({e})")
-        log("copy them into bridge\\proto (the default), or point --proto-dir at the folder that has them")
+        st = os.stat(path)
+        return st.st_size, int(st.st_mtime)
+    except OSError:
         return None
-    return pb, pb_grpc
+
+
+def _same_build(sch, exe):
+    return getattr(sch, "stat", None) == _stat(exe)
+
+
+def _schema_problem(why):
+    if game_schema["said"] != why:
+        log(why)
+        game_schema["said"] = why
+    return None
 
 
 def record(frame):
@@ -803,7 +835,7 @@ def auth_metadata():
 AUTH_HELP = "copy it in Star Citizen: Options > FOIP > Game Telemetry Passphrase (click it), then paste it into the app's Settings"
 
 
-async def game_loop(address, pb, pb_grpc):
+async def game_loop(address, args):
     import grpc
     from google.protobuf.json_format import MessageToDict
 
@@ -816,13 +848,19 @@ async def game_loop(address, pb, pb_grpc):
                     await asyncio.wait_for(channel.channel_ready(), timeout=3)
                 except asyncio.TimeoutError:
                     await broadcast({"status": "no-game", "note": f"nothing on {address}"})
+                    game_schema.update(said=None, exe=None)     # next game may be another channel or build
                     if not said_waiting:
                         log(f"waiting for the game on {address} (start SC with telemetry on)")
                         said_waiting = True
                     continue
                 said_waiting = False
+                pb = await asyncio.to_thread(get_schema, args)   # first connect to a game build: reads its exe once
+                if pb is None:
+                    await broadcast({"status": "no-game", "note": "schema"})
+                    await asyncio.sleep(10)
+                    continue
                 md = auth_metadata()
-                stub = pb_grpc.GameTelemetryServiceStub(channel)
+                stub = pb.stub(channel)
                 await probe_actions(stub, pb, md)
                 call = stub.TelemetryStream(pb.TelemetryStreamRequest(), metadata=md)
                 if not hub["auth"]:              # while the passphrase is refused, don't say this every retry
@@ -975,7 +1013,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=f"SC telemetry bridge {VERSION}")
     ap.add_argument("--game", default="127.0.0.1:2942")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--proto-dir", default=None)    # default: bridge\proto (see find_proto_dir)
+    ap.add_argument("--schema", default=None)       # a descriptor set file; default: read from StarCitizen.exe
     ap.add_argument("--fake", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--channel", default="LIVE")
@@ -1040,11 +1078,6 @@ async def _run(args, here):
     if args.dry_run:
         log("TEST MODE: presses are logged, no keys are sent")
 
-    if not args.fake and not args.replay:
-        mods = load_proto(args.proto_dir or find_proto_dir(here))
-        if mods is None:
-            hub["error"] = "telemetry schema files missing"
-            return
     if args.record:                                  # only once the bridge can actually run
         start_recording(args.record)
 
@@ -1062,7 +1095,7 @@ async def _run(args, here):
             log(f"MFD panel served at http://127.0.0.1:{args.port}/mfd/")
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
-                  else fake_loop() if args.fake else game_loop(args.game, *mods))
+                  else fake_loop() if args.fake else game_loop(args.game, args))
         await asyncio.gather(source, report(), status_loop(), timer_loop(), deck.ticker())
     finally:
         await server.__aexit__(None, None, None)

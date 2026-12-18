@@ -32,8 +32,7 @@ jobs:
           python -m pip install -r bridge/requirements.txt pyinstaller
           pyinstaller --onefile --windowed --name "SC Telemetry" `
             --icon bridge/app.ico --add-data "bridge/icon.png;." `
-            --paths bridge --paths bridge/proto `
-            --hidden-import sc_telemetry_v1_pb2 --hidden-import sc_telemetry_v1_pb2_grpc `
+            --paths bridge `
             --collect-submodules websockets `
             bridge/app.py
 
@@ -41,7 +40,7 @@ jobs:
         shell: pwsh
         run: Copy-Item mfd dist/mfd -Recurse
 
-      - name: Check the app starts the bridge, loads the telemetry schema, serves the MFD page and finds the sounds
+      - name: Check the app starts the bridge, serves the MFD page and finds the sounds
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "dist/SC Telemetry.exe" -ArgumentList "--selftest", "selftest.txt" -PassThru

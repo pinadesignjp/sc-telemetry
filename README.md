@@ -206,15 +206,17 @@ If you used *Start the app with Windows* and moved the folder, untick and tick i
 
 ## Credits
 
-- **Telemetry schema:** `bridge/proto/sc_telemetry_v1.proto` comes from SpartanWolf723's unofficial research
-  into Star Citizen's gRPC telemetry: [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api).
-  This project wouldn't exist without it — thank you.
+- **Telemetry schema:** the hub reads Star Citizen's telemetry schema from your own copy of the game; Cloud
+  Imperium Games documents the API at [https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/). Before that existed, SpartanWolf723's unofficial
+  research ([SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api)) made this
+  project possible — thank you.
 - **Force feedback:** [SC-FFB](https://github.com/Subs-Curated-Bindings/SC-FFB) by Subliminal, which the
   hub can start for you.
 - Star Citizen is a trademark of Cloud Imperium Games; Stream Deck is a trademark of Elgato; Thrustmaster
   and Cougar are trademarks of Guillemot Corporation; MOZA, WinWing and other hardware names belong to their
-  owners. Game data and names belong to their owners. Cloud Imperium Games hasn't published rules for the
-  telemetry yet; if they object to tools like this one, it comes down.
+  owners. Game data and names belong to their owners. SC Telemetry Hub is an independent project, not
+  endorsed or supported by Roberts Space Industries or Cloud Imperium Games. It follows CIG's developer terms
+  for tools that connect to the game ([https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/)).
 
 ## Licence
 
@@ -225,8 +227,7 @@ LICENSE ask modified versions to keep "SC Telemetry Hub by pinadesign" with a li
 [pinadesign.jp](https://pinadesign.jp) in their Info screen and README, to mark themselves as modified, and
 not to use the pinadesign name.
 
-Not covered by the GPL (details in [NOTICE.md](NOTICE.md)): the telemetry schema in `bridge/proto/`
-(SpartanWolf723's work), the voice clips, the photos (© pinadesign, all rights reserved — the screenshots are
+Not covered by the GPL (details in [NOTICE.md](NOTICE.md)): the voice clips, the photos (© pinadesign, all rights reserved — the screenshots are
 CC BY 4.0), the icon artwork and the pinadesign name. Bundled third-party software keeps its own licences:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the full texts in the release zip.
 Releases up to v0.6.0 were MIT licensed and stay so.
@@ -250,5 +251,7 @@ pinadesign to use it in pinadesign's own products under other terms.
 - **Releases:** push a tag `vX.Y.Z` — GitHub Actions builds `SC Telemetry.exe` (and runs its self-test) and
   the plugin on Windows and attaches the release zip to a Release. *Run workflow* on the Actions tab builds
   the same zip without releasing.
-- `bridge\proto\` holds the telemetry schema (from [SpartanWolf723/sc-telemetry-api](https://github.com/SpartanWolf723/sc-telemetry-api),
-  see Credits) and the Python files generated from it; they need `protobuf >= 7.35.1` and `grpcio >= 1.85.4`.
+- **Telemetry schema:** not in the repo. `bridge\schema.py` reads it from the running game's
+  `StarCitizen.exe` (else the one in the Settings channel's folder) when the hub connects, and caches it per
+  game build in `%APPDATA%\SC Telemetry\schema`. `py bridge\schema.py <StarCitizen.exe> [out.fds]` lists
+  what a game build carries; `bridge.py --schema out.fds` uses a saved descriptor set instead of the game.

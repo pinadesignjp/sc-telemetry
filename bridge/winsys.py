@@ -117,3 +117,18 @@ def streamdeck_plugin_installed(plugin_id):
     if not IS_WINDOWS or not base:
         return None
     return os.path.isdir(os.path.join(base, "Elgato", "StreamDeck", "Plugins", plugin_id + ".sdPlugin"))
+
+
+def running_exe(name):
+    """Full path of a running program (e.g. StarCitizen.exe), or None if it isn't running or can't be seen."""
+    if not IS_WINDOWS:
+        return None
+    ps = (f"Get-CimInstance Win32_Process -Filter \"Name='{name}'\" | Select-Object -First 1 "
+          "-ExpandProperty ExecutablePath")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+    return path if path and os.path.isfile(path) else None

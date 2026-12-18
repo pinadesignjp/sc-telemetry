@@ -1468,8 +1468,7 @@ def selftest(out_path):
     bridge.log_sinks.append(lines.append)
     h, ok = hubmod.Hub(), False
     try:
-        mods = bridge.load_proto(bridge.find_proto_dir(HERE))
-        lines.append(f"schema loaded: {mods is not None}")
+        lines.append("schema: read from the game's StarCitizen.exe when it connects (none ships with the app)")
         h.start(["--fake", "--port", "8799"])
         for _ in range(50):
             time.sleep(0.2)
@@ -1486,7 +1485,7 @@ def selftest(out_path):
         except OSError as e:
             lines.append(f"page request failed: {e}")
         lines.append(f"MFD page served over http: {served}")
-        ok = (mods is not None and bridge.hub["running"] and bridge.hub["fps"] > 5
+        ok = (bridge.hub["running"] and bridge.hub["fps"] > 5
               and page and wavs > 0 and served)
     finally:
         h.stop()

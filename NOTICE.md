@@ -9,10 +9,11 @@ Releases up to and including v0.6.0 were published under the MIT License and sta
 
 These parts are **not** covered by the GPL:
 
-- **Telemetry schema.** bridge/proto/sc_telemetry_v1.proto is from SpartanWolf723's unofficial
-  research (https://github.com/SpartanWolf723/sc-telemetry-api) and remains his work; the Python files
-  generated from it (bridge/proto/*_pb2*.py) are derived from it. They are included with credit and are
-  not covered by this project's licence.
+- **Telemetry schema: not included.** Star Citizen's telemetry schema belongs to Cloud Imperium Games
+  (published at https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/ under their own terms). The hub ships no copy: it reads the schema from the player's
+  own StarCitizen.exe when it connects and keeps it in the player's data folder. Releases up to v0.7.x
+  included bridge/proto/sc_telemetry_v1.proto from SpartanWolf723's unofficial research
+  (https://github.com/SpartanWolf723/sc-telemetry-api); those files were his work and were removed.
 
 - **Images in docs/images/:**
   - the screenshots (app.png, key-settings.png, alert-bridge-offline.png, cockpit-windows.png,

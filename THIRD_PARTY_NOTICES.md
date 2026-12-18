@@ -24,4 +24,4 @@ also contains `third-party-licenses.txt` with the full licence texts, collected 
 
 | Component | Licence | Source |
 |---|---|---|
-| Telemetry schema `sc_telemetry_v1.proto` | none stated; included with credit | https://github.com/SpartanWolf723/sc-telemetry-api |
+| Star Citizen telemetry schema | not included: read from the player's own StarCitizen.exe | https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/ |
