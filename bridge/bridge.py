@@ -26,7 +26,8 @@ Options:
                                  (C:\\Program Files\\Roberts Space Industries\\StarCitizen)
     --actionmaps PATH            or point at an actionmaps.xml directly
     --dry-run                    log key presses, don't send them
-    --record FILE                also write frames to FILE (JSON lines, 5 per second, aUEC balance removed)
+    --record FILE                also write frames to FILE (JSON lines, 5 per second, aUEC balance and
+                                 player name removed)
     --replay FILE                play a recording instead of the game (for working on pages without SC)
     --speed N                    replay speed (default 1 = real time); --start SECONDS to skip ahead
     --loop N                     replay only N seconds from --start, over and over (photo mode)
@@ -684,8 +685,12 @@ def _schema_problem(why):
     return None
 
 
+PRIVATE_FIELDS = {"uec_balance", "player_name"}     # actor.state fields never written to a recording
+
+
 def record(frame):
-    """Append a frame to the recording (throttled), without the aUEC balance."""
+    """Append a frame to the recording (throttled), without the aUEC balance or the player's name (recordings
+    get shared for bug reports)."""
     f = recorder["file"]
     now = time.time()
     has_events = bool(frame.get("events"))          # seat/spawn events live in a single frame: never skip those
@@ -693,9 +698,10 @@ def record(frame):
         return
     recorder["last"] = now
     state = frame.get("actor", {}).get("state", {})
-    if "uec_balance" in state:
+    if PRIVATE_FIELDS & state.keys():
         frame = json.loads(json.dumps(frame))
-        frame["actor"]["state"].pop("uec_balance", None)
+        for k in PRIVATE_FIELDS:
+            frame["actor"]["state"].pop(k, None)
     f.write(json.dumps({"t": round(now, 2), "frame": frame}, separators=(",", ":")) + "\n")
     recorder["n"] += 1
     if recorder["n"] % 25 == 0:
