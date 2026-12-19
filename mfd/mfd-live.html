@@ -49,6 +49,7 @@
   .qt .qphase.align { animation: qpulse .6s ease-in-out infinite alternate; }
   .qt .qphase.travel { color: #000; background: var(--ok); }
   .qt .qphase.cool { color: var(--minor); border: 2px solid var(--minor); }
+  .qt .qphase.drop { color: var(--ok); border: 2px solid var(--ok); animation: qpulse .3s ease-in-out infinite alternate; }
   .qt .qphase.off { color: var(--faint); border: 1px solid var(--faint); font-size: 30px; }
   @keyframes qpulse { to { filter: brightness(.65); } }
   .qt .qm { font-size: 17px; color: var(--dim); margin: 10px 0 4px; display: flex; justify-content: space-between; }
@@ -1065,38 +1066,62 @@ const QT_SEQ = {
            [.55, "TRAJECTORY · PLOTTING"], [.8, "PATH CHECK"], [1, "SOLUTION LOCKED"]],
   ALIGN:  [[0, "SOLUTION LOCKED"], [0, "DESTINATION · {dest}"], [.25, "VECTOR ALIGNMENT"], [2, "JUMP COMMIT"]],
   TRAVEL: [[0, "JUMP COMMITTED"], [0, "ROUTE · {from} → {dest}"], [.5, "MIDCOURSE · ON PROFILE"], [.85, "EXIT PREP"]],
-  COOL:   [[0, "QUANTUM EXIT · {here}"], [.05, "DRIVE · HEAT DUMP"], [.5, "RECHARGE"], [1, "DRIVE READY"]],
+  DROP:   [[0, "QUANTUM DROP"], [.3, "DRIVE · SPOOL-DOWN"], [.65, "FRAME RE-SYNC · {here}"]],
+  COOL:   [[0, "ARRIVED · {here}"], [.05, "DRIVE · HEAT DUMP"], [.5, "RECHARGE"], [1, "DRIVE READY"]],
 };
 const QT_TITLE = { SPOOL: "SPOOLING", READY: "READY", CALIB: "CALIBRATING", ALIGN: "ALIGNING", TRAVEL: "IN QUANTUM",
-                   COOL: "COOLDOWN", OFF: "NAV OFF" };
+                   DROP: "QT DROP", COOL: "COOLDOWN", OFF: "NAV OFF" };
+const QT_DROP_S = 2;                           // the QT DROP banner after leaving quantum, then COOLDOWN
+// How a jump ends varies in 5.0 (seen on LIVE): TRAVELING -> COOLDOWN (9 s); TRAVELING -> IDLE -> a short COOLDOWN ->
+// IDLE while the drive still recharges; short hops: TRAVELING -> IDLE with no COOLDOWN at all. So "arrived" is decided
+// from the jump itself (ETA nearly done or most of the distance covered), and the cooldown follows the drive's
+// recharge (spool below 100%) rather than the game's state.
+const QT_ARRIVED_ETA_S = 3, QT_ARRIVED_LEFT = 0.25;
 const QT_LOST_S = 5;                           // how long "JUMP INTERRUPTED" stays up (until a new align at the latest)
 const qtLost = (ph, now) => now - qt.lost < QT_LOST_S && (ph === "SPOOL" || ph === "READY" || ph === "CALIB");
-const qt = { phase: "OFF", since: 0, jump: null, last: null, lost: -99 };
+const qt = { phase: "OFF", since: 0, jump: null, last: null, lost: -99, after: null };
 const qtState = () => (V("quantum_travel.state") || "").replace("QUANTUM_TRAVEL_STATE_", "");
 const qtHere = () => { const h = g("actor.state.location.hierarchy") || []; return h.length ? h[h.length - 1].display_name || "" : ""; };
-function qtPhase() {
+function qtPhase(now) {
   const nav = V("master_mode.mode") === "VEHICLE_MASTER_MODE_NAVIGATION";
   const s = qtState(), sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
   if (s === "TRAVELING") return "TRAVEL";
   if (s === "ALIGNING") return "ALIGN";
+  if (qt.after && nav) {                       // just came out of a jump
+    if (now - qt.after.t < QT_DROP_S) return "DROP";
+    if (s === "COOLDOWN" || sp < 0.999) return "COOL";
+  }
   if (s === "COOLDOWN") return "COOL";
   if (!nav) return "OFF";
   if (sp < 0.999) return "SPOOL";
   return cal > 0 ? "CALIB" : "READY";
 }
 function trackQT() {                           // every frame, whichever page is showing (jump timing, last jump)
-  const now = performance.now() / 1000, ph = qtPhase();
+  const now = performance.now() / 1000, s = qtState();
   const dest = V("quantum_travel.destination.display_name"), dist = +V("quantum_travel.remaining_distance_m") || null;
+  const etaRaw = V("quantum_travel.eta_seconds"), eta = etaRaw == null ? null : +etaRaw;
+  if (qt.phase === "TRAVEL" && s !== "TRAVELING" && qt.jump) {           // the jump just ended: arrived or cut short?
+    const j = qt.jump, left = j.lastDist != null && j.dist0 ? j.lastDist / j.dist0 : null;
+    const arrived = (j.lastEta != null && j.lastEta <= QT_ARRIVED_ETA_S) || (left != null && left <= QT_ARRIVED_LEFT)
+                    || (j.lastEta == null && j.lastDist == null);
+    if (arrived) {
+      qt.after = { t: now };
+      qt.last = { dur: now - j.t0, dist: j.dist0, dest: j.dest || qtHere() };
+    } else qt.lost = now;
+    qt.jump = null;
+  }
+  const ph = qtPhase(now);
   if (ph !== qt.phase) {
-    if (ph === "TRAVEL") qt.jump = { t0: now, dist0: dist, dest: dest || null, from: qtHere() };
-    if (qt.phase === "TRAVEL" && ph !== "COOL") { qt.lost = now; qt.jump = null; }   // ended without arriving
+    if (ph === "TRAVEL") { qt.jump = { t0: now, dist0: dist, dest: dest || null, from: qtHere() }; qt.after = null; }
     if (ph === "ALIGN" || ph === "TRAVEL") qt.lost = -99;                            // a new attempt: forget it
-    if (qt.phase === "TRAVEL" && ph === "COOL" && qt.jump)
-      qt.last = { dur: now - qt.jump.t0, dist: qt.jump.dist0, dest: qt.jump.dest || qtHere() };
+    if (ph === "READY" || ph === "CALIB" || ph === "SPOOL" || ph === "OFF") qt.after = null;   // recharge over
     qt.phase = ph; qt.since = now;
   }
-  if (qt.jump && dest) qt.jump.dest = dest;
-  if (ph === "TRAVEL" && qt.jump && dist > (qt.jump.dist0 || 0)) qt.jump.dist0 = dist;
+  if (qt.jump) {
+    if (dest) qt.jump.dest = dest;
+    if (dist != null) { qt.jump.lastDist = dist; if (dist > (qt.jump.dist0 || 0)) qt.jump.dist0 = dist; }
+    if (eta != null) qt.jump.lastEta = eta;
+  }
 }
 const qtT = s => s == null || !isFinite(s) ? "—" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 function qtDist(m) {                          // as the game's HUD does: m, km, Mm, Gm
@@ -1117,10 +1142,16 @@ function qtLog(ph, now, p) {
       <div class="l warn"><span>SOLUTION LOST</span></div>
       <div class="l warn"><span>${ph === "SPOOL" ? "DRIVE · RE-SPOOLING" : "RECALCULATING"}</span><em>…</em></div></div></div>`;
   const seq = QT_SEQ[ph]; if (!seq) return "";
+  const named = dest !== "—";                  // short hops come without a destination name
   const rows = [];
   for (let i = 0; i < seq.length; i++) {
-    const [at, txt] = seq[i], next = i + 1 < seq.length ? seq[i + 1][0] : 99;
+    const [at, txt0] = seq[i], next = i + 1 < seq.length ? seq[i + 1][0] : 99;
     if (p < at) break;
+    let txt = txt0;
+    if (!named && txt.includes("{dest}")) {
+      if (!txt.startsWith("ROUTE")) continue;
+      txt = "ROUTE · FROM {from}";
+    }
     const done = (at >= 1 && p >= 1) || p >= next;
     rows.push(`<div class="l ${done ? "done" : "act"}"><span>${sub(txt)}</span><em>${done ? "✓" : "…"}</em></div>`);
   }
@@ -1149,6 +1180,11 @@ function qtPage(sid) {
       ${qtLog(ph, now, p)}
       <div class="qbox"><div>REMAINING<b>${qtDist(+V("quantum_travel.remaining_distance_m") || null)}</b></div>
         <div>IN QT<b>${qtT(el)}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
+  } else if (ph === "DROP") {
+    p = Math.min(1, (now - qt.after.t) / QT_DROP_S);
+    body = `<div class="qdest c">ARRIVING<b>${esc(qt.last ? qt.last.dest : qtHere() || "—")}</b></div>
+      ${qtLog(ph, now, p)}
+      <div class="qbox"><div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtDist(qt.last.dist) : "—"}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
   } else if (ph === "COOL") {
     p = sp;
     body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div><div class="qbar"><i class="amb" style="width:${pct(sp)}"></i></div>
@@ -1174,7 +1210,7 @@ function updateNav(dens) {
   const nav = (q && q !== "OFF" && q !== "UNSPECIFIED") || V("master_mode.mode") === "VEHICLE_MASTER_MODE_NAVIGATION";
   const navScreens = screensWith("NAV");
   const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
-  const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState());
+  const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState()) || qt.phase === "DROP" || qt.phase === "COOL";
   const aiming = nav && (+V("quantum_travel.calibration_ratio") || 0) > 0;   // target picked and calibrating: about to jump
   const navReady = (nav && thin) || inQuantum || aiming;
   for (const s of navScreens) {                            // every screen whose set has NAV
