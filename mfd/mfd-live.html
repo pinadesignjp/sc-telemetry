@@ -1094,7 +1094,14 @@ function trackQT() {                           // every frame, whichever page is
   if (ph === "TRAVEL" && qt.jump && dist > (qt.jump.dist0 || 0)) qt.jump.dist0 = dist;
 }
 const qtT = s => s == null || !isFinite(s) ? "—" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const qtKm = m => m == null ? "—" : Math.round(m / 1000).toLocaleString("en") + " km";
+function qtDist(m) {                          // as the game's HUD does: m, km, Mm, Gm
+  if (m == null || !isFinite(m)) return "—";
+  const one = (v, u) => (v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString("en")) + " " + u;
+  if (m < 1000) return Math.round(m) + " m";
+  if (m < 1e6) return Math.round(m / 1000).toLocaleString("en") + " km";
+  if (m < 1e9) return one(m / 1e6, "Mm");
+  return one(m / 1e9, "Gm");
+}
 function qtLog(ph, now, p, max = 6) {
   const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const here = qtHere() || "—", dest = (qt.jump && qt.jump.dest) || V("quantum_travel.destination.display_name") || "—";
@@ -1135,14 +1142,14 @@ function qtPage(sid) {
       <div class="qeta"><small>ARRIVAL IN</small><span>${qtT(eta == null ? null : Math.ceil(+eta))}</span></div>
       <div class="qbar"><i class="ok" style="width:${pct(p)}"></i></div>
       <div class="travel-log">${qtLog(ph, now, p, 3)}</div>
-      <div class="qbox"><div>REMAINING<b>${qtKm(+V("quantum_travel.remaining_distance_m") || null)}</b></div>
+      <div class="qbox"><div>REMAINING<b>${qtDist(+V("quantum_travel.remaining_distance_m") || null)}</b></div>
         <div>IN QT<b>${qtT(el)}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
   } else if (ph === "COOL") {
     p = sp;
     body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div><div class="qbar"><i class="amb" style="width:${pct(sp)}"></i></div>
       ${qtLog(ph, now, p)}
       <div class="qbox"><div>ARRIVED<b style="font-size:20px">${esc(qt.last ? qt.last.dest : "—")}</b></div>
-        <div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtKm(qt.last.dist) : "—"}</b></div></div>`;
+        <div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtDist(qt.last.dist) : "—"}</b></div></div>`;
   } else {
     p = ph === "SPOOL" ? sp : ph === "CALIB" ? cal : ph === "ALIGN" ? Math.min(.99, (now - qt.since) / 2) : 0;
     const ok = sp >= .999, spd = Math.round(+V("flight.instruments.speed") || 0);
@@ -1163,7 +1170,8 @@ function updateNav(dens) {
   const navScreens = screensWith("NAV");
   const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
   const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState());
-  const navReady = (nav && thin) || inQuantum;
+  const aiming = nav && (+V("quantum_travel.calibration_ratio") || 0) > 0;   // target picked and calibrating: about to jump
+  const navReady = (nav && thin) || inQuantum || aiming;
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
     if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
