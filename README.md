@@ -14,7 +14,7 @@ live **Stream Deck** keys, and **force feedback** for your stick — each one op
 > MOZA or WinWing.
 >
 > **Built with AI assistance.** The code was written with the help of Claude (Anthropic); design, decisions
-> and testing on real hardware (Thrustmaster Cougar MFDs, Stream Deck XL, MOZA AB6, Star Citizen LIVE 4.x)
+> and testing on real hardware (Thrustmaster Cougar MFDs, Stream Deck XL, MOZA AB6, Star Citizen LIVE 4.x and 5.0)
 > are the author's.
 
 ## What it does
@@ -22,8 +22,8 @@ live **Stream Deck** keys, and **force feedback** for your stick — each one op
 | Module | What you get | You need |
 |---|---|---|
 | **Voice** | Height callouts on approach (500 … 10 m above the gear), **SINK RATE** and **CHECK GEAR** warnings — your own sounds if you like | nothing extra |
-| **[Cockpit MFDs](#cockpit-mfds)** | Square MFD pages (flight, landing, ground under track, systems, IFCS, vitals) on any display, driven by real MFD buttons, a mouse or touch | Chrome or Edge; optionally MFD button units |
-| **[Stream Deck](docs/stream-deck.md)** | Keys that show live values (altitude, V/S, gear, fuel, oxygen…) and press game actions; automatic flight / on foot / turret pages | an Elgato Stream Deck, Stream Deck app 7.1+ |
+| **[Cockpit MFDs](#cockpit-mfds)** | Square MFD pages (flight, landing, quantum travel, ground under track, systems, IFCS, vitals) on any display, driven by real MFD buttons, a mouse or touch | Chrome or Edge; optionally MFD button units |
+| **[Stream Deck](docs/stream-deck.md)** | Keys that show live values (altitude, V/S, gear, fuel, oxygen…) and press game actions; automatic flight / on foot / turret pages. **Frozen** (see [Stream Deck](#stream-deck)) | an Elgato Stream Deck, Stream Deck app 7.1+ |
 | **[Force feedback](#force-feedback)** | Starts and stops a force feedback script for your stick together with the game | a MOZA base and an FFB script (e.g. SC-FFB) |
 
 ## How it works
@@ -46,7 +46,7 @@ Star Citizen ──(local telemetry)──▶ hub ──┼─▶ cockpit MFD wi
 ## What you need
 
 - Windows 10 or 11
-- Star Citizen **LIVE 4.x**, with telemetry switched on (install step 3)
+- Star Citizen **5.0 or later**, with Game Telemetry switched on and its passphrase in the app (install step 3)
 - For the modules: see the table above
 
 ## Install
@@ -65,14 +65,21 @@ Windows may warn about it because it isn't code-signed ("Windows protected your 
 anyway**). Some antivirus tools also flag freshly built Python programs; it's a false positive, but only run
 builds from this repo's Releases. The app keeps its settings, log and recordings in `%APPDATA%\SC Telemetry`.
 
-### 3. Switch on Star Citizen's telemetry (once)
+### 3. Switch on Star Citizen's telemetry and copy its passphrase (once)
 
-<img src="docs/images/settings.png" alt="Settings with the telemetry switch" width="360" align="right">
+1. In Star Citizen: **Options → Comms, FOIP, VR & Head Tracking → Game Telemetry: On**.
+2. The same page shows the **Game Telemetry Passphrase**. Click it to copy it.
+3. In the app: **Settings → Game passphrase → Paste**, then **Save**.
 
-In the app: **Settings → Enable telemetry**. It sets one Windows setting for your user
-(`GRPC_CLIENT_SERVER_ENABLED=true`); nothing else changes. Then **quit the RSI Launcher completely** —
-including the tray icon — and start it again. A launcher that was already open doesn't see the change.
-**Disable** in the same place undoes it.
+The passphrase is how the game knows the app is allowed to read its telemetry. It stays on your PC in the
+app's settings and never goes into the log or a recording. If you press **Regenerate** in the game, paste the
+new one again; the app tells you when the game refuses the old one.
+
+The first time the app connects to a new game build, it reads the telemetry schema from your own
+`StarCitizen.exe` (a few seconds). There's nothing else to download.
+
+Coming from Star Citizen 4.x? The old **Settings → Enable telemetry** switch isn't needed on 5.0; you can
+**Disable** it.
 
 **Is Star Citizen installed somewhere else?** Set **Settings → Star Citizen folder** (the one that contains
 `LIVE`). The app only needs it to read your keyboard rebinds. PTU players: **Channel → PTU**.
@@ -125,7 +132,9 @@ Square MFD pages for real MFD hardware or any spare display. Each MFD screen has
 - **Flight:** **FLT** switches by itself between **LAND** (height above the gear, vertical speed, gear and
   VTOL, the SINK RATE / GEAR warnings), **ATMO** (altitude tape with ground clearance, flight path angle and
   turn rate, speed, G load, boost) and **SPACE** — or pin one with the bottom-row buttons. **IFCS** shows and
-  toggles the flight assists; **NAV** comes up in NAV mode.
+  toggles the flight assists. **QT** (quantum travel) comes up when you calibrate or jump: drive spool,
+  calibration, destination, the jump countdown, then the drop and the drive's cooldown, with the nav computer
+  working through each step.
 - **Systems:** **PWR** (power systems), **WPN** (weapons, decoys, noise, gimbals), **ALRT** (the ship's
   warning lights), **BIO** (health, oxygen, food and water with time-to-low; comes up when you stand up) and
   **GND** (ground under track: what's under and behind you while you land — comes up on approach).
@@ -179,7 +188,16 @@ scripts that keep running on their own, such as **[SC-FFB](https://github.com/Su
 by Subliminal. MOZA Cockpit must be running for the base to produce force. The script is a separate project
 with its own licence and setup; the hub only starts and stops it.
 
+On Star Citizen 5.0 the script needs the game's passphrase too. The hub hands the one from its Settings to a
+script it starts, in the environment as `SC_TELEMETRY_PASSPHRASE` (never on a command line), for scripts
+that read it. Otherwise give the script the passphrase in its own settings (SC-FFB: `"passphrase"` in its
+`settings.json`, or the passphrase field in the SC FFB app).
+
 ## Stream Deck
+
+> **Frozen for now.** Cloud Imperium Games and Elgato now ship an official Star Citizen plugin and profiles
+> for the Stream Deck. This plugin keeps working as it is but gets no new features for the time being. Using
+> the official one instead? **Turn off** in the app's Stream Deck row, so the two don't compete.
 
 ![The SC Telemetry XL profile on a Stream Deck XL](docs/images/deck-xl.jpg)
 
@@ -188,11 +206,12 @@ an **Alerts** key that tells you when something needs attention, and automatic *
 pages on the Stream Deck XL. Setting up keys, your own icons, pages, the Alerts key and the bundled XL profile:
 **[docs/stream-deck.md](docs/stream-deck.md)**.
 
-## Known limits (LIVE 4.x)
+## Known limits (Star Citizen 5.0)
 
-- No quantum spool / jump state, no quantum fuel, no power levels (only on/off), no pitch / roll, no radar
-  contacts, no salvage / mining / turret modes, no helmet state in the telemetry. Pages and keys never fake
-  data: missing values show "—".
+- Not in the telemetry: power levels (only on/off), pitch / roll, radar contacts, ammo, weapon heat, targets.
+  Doors are one state for the whole ship. Pages and keys never fake data: missing values show "—".
+- In the main menu and loading screens the game now keeps sending frames; the pages may show the last values
+  there until you spawn (better menu handling is planned for 0.8.1).
 - Key presses go to Star Citizen only while it's the foreground window.
 - Automatic Stream Deck page switching needs the bundled profile, so for now only on the Stream Deck XL.
 - MFD units with their own screens are untested (see above).
@@ -202,7 +221,25 @@ pages on the Stream Deck XL. Setting up keys, your own icons, pages, the Alerts 
 Download the new release zip, close the app, replace the folder, open the new `SC Telemetry.exe` and press
 **Install plugin** again if you use a Stream Deck. Your settings, sounds, cockpit windows and Stream Deck keys
 stay. **Always use the app and plugin from the same release.**
+
+**From 0.7.x to 0.8 (Star Citizen 5.0):** 0.7 can't connect to 5.0. After updating, do
+[install step 3](#3-switch-on-star-citizens-telemetry-and-copy-its-passphrase-once) once: Game Telemetry on in
+the game, passphrase pasted in Settings. If you use force feedback, give your FFB script the passphrase too
+(see [Force feedback](#force-feedback)).
 If you used *Start the app with Windows* and moved the folder, untick and tick it again in Settings.
+
+## Your data
+
+Everything stays on your PC. The app reads the game's telemetry on your own machine (127.0.0.1) and passes it
+only to your own cockpit windows, Stream Deck and force feedback script on the same PC. No accounts, no
+analytics, nothing uploaded.
+
+What it keeps, in `%APPDATA%\SC Telemetry`: its settings (including your game passphrase), a log (never the
+passphrase), the game's list of actions, the schema cache, and recordings, only when you press **RECORD**.
+Recordings leave out your character name and aUEC balance. Sharing one in a bug report is up to you. Delete
+the folder to remove everything.
+
+**Support and privacy questions:** [GitHub Issues](https://github.com/pinadesignjp/sc-telemetry/issues).
 
 ## Credits
 

@@ -72,7 +72,7 @@ except ImportError:                                       # older websockets: we
     from websockets import serve
     SERVES_PAGES = False
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)

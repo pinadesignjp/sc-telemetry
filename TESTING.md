@@ -8,7 +8,8 @@ to you and report what was wrong, missing or hard to read.
 
 ## First run checklist
 
-1. Open `SC Telemetry.exe`. **Settings → Enable telemetry**, then restart the RSI Launcher completely.
+1. Open `SC Telemetry.exe`. In Star Citizen: **Options → Comms, FOIP, VR & Head Tracking → Game Telemetry: On**,
+   click the passphrase to copy it, then in the app **Settings → Game passphrase → Paste → Save**.
 2. **Install plugin**. On a Stream Deck XL, say **yes** when Stream Deck offers the **SC Telemetry XL** profile.
 3. Put **one key on Shows: Alerts** — it tells you what's going on when other keys are dark.
 4. **DEMO** first: the keys should move with made-up flight data.

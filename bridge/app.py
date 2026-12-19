@@ -254,24 +254,8 @@ class App:
 
         # modules
         mods = self._section("MODULES")
-        deck_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
-        deck_row.pack(fill="x", pady=(4, 0))
-        self.deck_light = Light(deck_row)
-        self.deck_light.pack(side="left", padx=(10, 8), pady=10)
-        text = tk.Frame(deck_row, bg=PANEL)
-        text.pack(side="left", fill="x", expand=True, pady=6)
-        tk.Label(text, text="Stream Deck", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
-        self.deck_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
-                                   wraplength=300)
-        self.deck_state.pack(anchor="w")
-        self.plugin_file = find_plugin()
-        self.b_deck = flat_button(deck_row, "Turn off", self.toggle_deck, self.f_small, width=8)
-        self.b_deck.pack(side="right", padx=(4, 10))
-        self.b_plugin = flat_button(deck_row, "Install plugin", self.install_plugin, self.f_small)
-        self.b_plugin.pack(side="right", padx=(4, 0))
-
         panel_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
-        panel_row.pack(fill="x", pady=(6, 0))
+        panel_row.pack(fill="x", pady=(4, 0))
         self.panel_light = Light(panel_row)
         self.panel_light.pack(side="left", padx=(10, 8), pady=10)
         text = tk.Frame(panel_row, bg=PANEL)
@@ -297,6 +281,24 @@ class App:
         self.b_ffb = flat_button(ffb_row, "Start", self.toggle_ffb, self.f_small, width=6)
         self.b_ffb.pack(side="right", padx=(4, 10))
         flat_button(ffb_row, "Setup", lambda: FfbSetup(self), self.f_small).pack(side="right", padx=(4, 0))
+
+        # Stream Deck last: frozen since CIG and Elgato ship an official plugin; few will use ours
+        deck_row = tk.Frame(mods, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        deck_row.pack(fill="x", pady=(6, 0))
+        self.deck_light = Light(deck_row)
+        self.deck_light.pack(side="left", padx=(10, 8), pady=10)
+        text = tk.Frame(deck_row, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        tk.Label(text, text="Stream Deck", font=self.f_big, fg=TEXT, bg=PANEL).pack(anchor="w")
+        self.deck_state = tk.Label(text, text="", font=self.f_small, fg=DIM, bg=PANEL, anchor="w", justify="left",
+                                   wraplength=300)
+        self.deck_state.pack(anchor="w")
+        self.plugin_file = find_plugin()
+        self.b_deck = flat_button(deck_row, "Turn off", self.toggle_deck, self.f_small, width=8)
+        self.b_deck.pack(side="right", padx=(4, 10))
+        self.b_plugin = flat_button(deck_row, "Install plugin", self.install_plugin, self.f_small)
+        self.b_plugin.pack(side="right", padx=(4, 0))
+
 
         # last log lines
         logf = self._section("LOG")
@@ -697,10 +699,8 @@ class App:
             return ("Star Citizen refused the passphrase (changed or regenerated?). Copy it again in SC: Options > FOIP, "
                     "then Settings > Game passphrase > Paste.")
         if h["game"] == "no-game":
-            telem = winsys.telemetry_enabled()
-            if telem is False:
-                return "Telemetry is OFF for your Windows user: Settings → Enable telemetry, then restart the RSI Launcher."
-            return "Waiting for Star Citizen. Start the game; this can stay running."
+            return ("Waiting for Star Citizen. In the game: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry on, "
+                    "and its passphrase pasted in Settings. This can stay running.")
         if h["game"] == "connected":
             return "Connected - data starts once you've spawned in."
         return "Live. Keep this window open (or minimised) while you play."
@@ -1364,7 +1364,7 @@ class Settings:
                            activebackground=BG, activeforeground=TEXT, disabledforeground=OFF,
                            state="normal" if ok else "disabled").pack(anchor="w", padx=10)
 
-        label("STAR CITIZEN TELEMETRY (a setting for your Windows user)")
+        label("STAR CITIZEN 4.x TELEMETRY SWITCH (not needed on 5.0)")
         row = tk.Frame(w, bg=BG)
         row.pack(fill="x", padx=14)
         self.telem = tk.Label(row, text="", font=f, fg=TEXT, bg=BG, width=18, anchor="w")
@@ -1410,8 +1410,8 @@ class Settings:
             self.telem.configure(text="ON" if on else "OFF", fg=GREEN if on else AMBER)
             self.b_on.configure(state="disabled" if on else "normal")
             self.b_off.configure(state="normal" if on else "disabled")
-        self.telem_note.configure(text=note or "Star Citizen 4.x only sends telemetry when this is on. "
-                                               "Nothing else on your PC changes.")
+        self.telem_note.configure(text=note or "Only Star Citizen 4.x used this (a setting for your Windows user). "
+                                               "5.0 has its own switch in the game, so you can Disable this.")
 
     def telemetry(self, on):
         err = winsys.set_telemetry(on)

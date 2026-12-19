@@ -168,7 +168,7 @@ heart rate, food + water, HELMET ✎.
 
 ⚑ unbound in SC by default — bind it in SC or the key reports NOT BOUND.
 ✎ custom keys (`lalt+h`, `lalt+n`) from the author's own setup — check your binds and edit the key.
-QT FUEL shows "— —" on LIVE 4.x: the game doesn't send quantum fuel there yet.
+QT FUEL shows "— —" when the ship has no quantum drive or the game doesn't send quantum fuel.
 
 ## Updating
 
