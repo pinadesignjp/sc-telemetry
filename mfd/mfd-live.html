@@ -1087,11 +1087,13 @@ const QT_SEQ = {
            [22, "COURSE CHECK · Δ 0.001"], [1e9, "EXIT VECTOR · ARMED", { exit: 1 }]],
   DROP:   [[0, "QUANTUM DROP"], [.6, "DRIVE · SPOOL-DOWN"], [1.2, "FRAME RE-SYNC · {here}"]],
   COOL:   [[0, "{arr}"], [.02, "{var}"], [.06, "DRIVE · HEAT DUMP"], [.3, "EMITTERS · DISCHARGE"], [.6, "RECHARGE"], [.97, "DRIVE · READY"]],
-  LOST:   [[0, "!! FIELD COLLAPSE", { red: 1 }], [.4, "EMERGENCY DROP", { red: 1 }], [1.3, "POSITION FIX · {here}"], [2.2, "DRIVE · SAFED"]],
+  // a cut-short jump: the game doesn't say why (pilot cancel, interdiction, obstruction), and most are the pilot's own call,
+  // so calm and amber, never red
+  LOST:   [[0, "JUMP ABORTED · OFF PROFILE", { warn: 1 }], [.4, "FIELD · CONTROLLED COLLAPSE", { warn: 1 }], [1.3, "POSITION FIX · {here}"], [2.2, "DRIVE · SAFED"]],
 };
 const QT_UNIT = { SPOOL: "spool", COOL: "spool", CALIB: "cal" };
 // CSR's commercial nav computer up front; NAVAC (the owner's lore: a quiet analysis layer behind it) only in the footer
-const QT_FOOT = { TRAVEL: "TELEMETRY ACTIVE", DROP: "ANALYSIS ACTIVE", COOL: "TRANSMISSION QUEUED", LOST: "DEVIATION DETECTED" };
+const QT_FOOT = { TRAVEL: "TELEMETRY ACTIVE", DROP: "ANALYSIS ACTIVE", COOL: "TRANSMISSION QUEUED", LOST: "DEVIATION RECORDED" };
 const QT_EXIT_S = 5;                           // last seconds of a jump of 10 s or more: countdown amber, "exit vector armed"
 const qlines = { key: "", at: [], res: [] };   // when each line of the current sequence appeared / resolved
 const QT_TITLE = { SPOOL: "SPOOLING", READY: "READY", CALIB: "CALIBRATING", ALIGN: "ALIGNING", TRAVEL: "IN QUANTUM",
@@ -1102,7 +1104,7 @@ const QT_DROP_S = 2;                           // the QT DROP banner after leavi
 // from the jump itself (ETA nearly done or most of the distance covered), and the cooldown follows the drive's
 // recharge (spool below 100%) rather than the game's state.
 const QT_ARRIVED_ETA_S = 3, QT_ARRIVED_LEFT = 0.25;
-const QT_LOST_S = 5;                           // how long "JUMP INTERRUPTED" stays up (until a new align at the latest)
+const QT_LOST_S = 5;                           // how long "QT ABORT" stays up (until a new align at the latest)
 // held over every phase but a new jump, so the game's IDLE -> COOLDOWN -> IDLE steps after a cut-short jump don't flicker it
 const qtLost = (ph, now) => now - qt.lost < QT_LOST_S && ph !== "TRAVEL" && ph !== "ALIGN" && ph !== "DROP";
 const qt = { phase: "OFF", since: 0, jump: null, last: null, lost: -99, after: null };
@@ -1184,7 +1186,7 @@ function qtChatter(ph, now, sp, cal, eta, pt) { // solver numbers: made up, but 
     case "TRAVEL": return [`FIELD COH ${(.996 + .0035 * n(1)).toFixed(4)}  PATH Δ ${(n(2) * .003).toFixed(4)}`, `TAU ${eta == null ? "—" : (+eta).toFixed(2) + " s"}`];   // 2 lines: room is tight in travel
     case "DROP": return [`DECEL ${Math.max(0, 99 - pt * 60).toFixed(0)}%`, "FRAME SYNC " + (pt > 1.2 ? "OK" : "…"), `HEAT ${Math.round(96 - pt * 8)}%`];
     case "COOL": return [`HEAT ${Math.round(90 * (1 - sp))}%`, `RECHARGE ${(sp * 100).toFixed(0)}%`, "FIELD DISCHARGED"];
-    case "LOST": return [`FIELD COH ${(.3 * n(1)).toFixed(4)}`, "!! SOLUTION LOST", "DRIVE SAFING"];
+    case "LOST": return [`FIELD COH ${(.3 * n(1)).toFixed(4)}`, "SOLUTION RELEASED", "DRIVE SAFING"];
   }
   return ["", "", ""];
 }
@@ -1194,7 +1196,7 @@ function qtReticle(ph, now, cal, pt) {
   else if (ph === "READY") { gap = cal >= 1 ? 5 : 18; col = "#63d6ff"; dot = cal >= 1; }
   else if (ph === "ALIGN") { gap = pt < 1 ? 5 + 8 * Math.abs(Math.sin(pt * 20)) * (1 - pt) : 4; col = pt < 1 ? "#63d6ff" : "#5dffa8"; dot = pt >= 1; }
   else if (ph === "TRAVEL") { gap = 4; col = "#5dffa8"; dot = true; }
-  else if (ph === "LOST") { gap = 16 + 5 * qtHash(Math.floor(now * 12)); col = "#ff4a3a"; }
+  else if (ph === "LOST") { gap = 16 + 3 * qtHash(Math.floor(now * 8)); col = "#ffbf3a"; }
   else if (ph === "SPOOL") { gap = 20; col = "#ffbf3a"; }
   const c = 24, br = a => `<path transform="rotate(${a} ${c} ${c})" d="M${c - 5} ${c - gap - 5}h10M${c} ${c - gap}v-5" stroke="${col}" stroke-width="2" fill="none"/>`;
   return `<svg width="48" height="48"><circle cx="${c}" cy="${c}" r="22" stroke="${col}" stroke-opacity=".35" fill="none" stroke-dasharray="4 6"
@@ -1233,12 +1235,13 @@ function qtLog(ph, now) {
     let txt = res ? l.o.res.toUpperCase() : l.txt, cls = "done", em = "";
     const n = Math.floor((now - l.t) * 45), typing = !res && n < txt.length;
     if (l.o.red) { cls = "red"; em = `<em class="r">!!</em>`; }
+    else if (l.o.warn) { cls = "warn"; em = `<em class="w">▲</em>`; }
     else if (l.o.risk && !res) { cls = "warn"; em = `<em class="w" style="opacity:${Math.sin(now * 10) > 0 ? 1 : .3}">▲ CHECK</em>`; }
     else if (res) em = `<em class="${now - qlines.res[l.i] < .3 ? "f" : "k"}">CLEAR</em>`;
     else if (l.o.exit) { cls = "warn"; }
     else if (!last) em = `<em class="${now - lines[k + 1].t < .3 ? "f" : "k"}">[ OK ]</em>`;
     else if (!typing && !l.o.commit) em = `<em class="d">${".".repeat(1 + Math.floor(now * 3) % 3)}</em>`;
-    if (last && !l.o.red && !l.o.exit && !(l.o.risk && !res)) cls = "act";
+    if (last && !l.o.red && !l.o.warn && !l.o.exit && !(l.o.risk && !res)) cls = "act";
     if (l.o.commit) cls += " commit";
     const cur = last && !l.o.commit && (typing || Math.floor(now * 2.5) % 2 === 0) ? '<i class="cur"></i>' : "";
     return `<div class="l ${cls}"><span>${esc(typing ? txt.slice(0, n) : txt)}${cur}</span>${em}</div>`;
@@ -1258,11 +1261,11 @@ function qtPage(sid) {
   const pt = now - qt.since, etaNow = V("quantum_travel.eta_seconds");
   const exitArmed = ph === "TRAVEL" && qt.jump && qt.jump.eta0 >= 10 && etaNow != null && +etaNow < QT_EXIT_S;
   let bst = "";                                // banner effects, from the clock (the panel redraws at 15 fps)
-  if (lost) bst = now - qt.lost < 1.5 && Math.floor(now * 9) % 3 === 0 ? "opacity:.35" : "";
+  if (lost) bst = now - qt.lost < 1 && Math.floor(now * 6) % 3 === 0 ? "opacity:.6" : "";
   else if (ph === "ALIGN") bst = Math.sin(2 * Math.PI * (2 + 5 * pt) * pt) > -.2 ? "" : "opacity:.3";
   else if (ph === "DROP") bst = `box-shadow:0 0 ${(8 + 8 * Math.sin(now * 8)).toFixed(0)}px var(--ok) inset`;
   else if (exitArmed) bst = "background:var(--minor)";
-  const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}" style="${bst}">${lost ? "INTERRUPTED" : QT_TITLE[ph]}</div>`;
+  const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}" style="${bst}">${lost ? "QT ABORT" : QT_TITLE[ph]}</div>`;
   const qf = V("flight.instruments.quantum_fuel"), qfs = qf == null ? "—" : qf >= 0.9995 ? "100%" : (qf * 100).toFixed(1) + "%";   // a jump uses well under 1%
   const sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
   const pct = x => `calc(${Math.max(0, Math.min(1, x)) * 100}% - 2px)`;
