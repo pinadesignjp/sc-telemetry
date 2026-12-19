@@ -117,6 +117,9 @@ def end_process_tree(pid):
         os.kill(pid, 15)
 
 
+SDK_DEBUG = " | DEBUG | "      # the MOZA SDK's debug lines (about one a second): not copied into the app's log
+
+
 def child_env(cfg):
     """The environment for the FFB script / program: ours, plus Star Citizen 5.0's telemetry passphrase as
     SC_TELEMETRY_PASSPHRASE (an environment variable, not an argument: never on a command line or in a log)."""
@@ -428,6 +431,6 @@ class FfbRunner:
             return pos
         chunk = chunk[:chunk.rfind(b"\n") + 1]                # keep a half-written line for next time
         for line in chunk.decode("utf-8", errors="replace").splitlines():
-            if line.strip():
+            if line.strip() and SDK_DEBUG not in line:        # MOZA SDK chatter: kept in the script's own log
                 self.log(f"ffb: {line}")
         return pos + len(chunk)

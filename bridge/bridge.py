@@ -76,6 +76,7 @@ VERSION = "0.7.1"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
+turned_away = set()                # Stream Deck plugins closed because the module is off (no disconnect line)
 config = {"dry": False, "binds": {}, "passphrase": "", "deck": True, "deck_refused": False}
 press_lock = None                  # asyncio.Lock, made in run(): one keypress sequence at a time
 recorder = {"file": None, "last": 0.0, "every": 0.2, "n": 0}
@@ -599,6 +600,9 @@ async def page_handler(ws, *_):
             deck.remove(ws)
         elif ws in panels:
             panels.discard(ws)
+        elif ws in turned_away:                  # a Stream Deck plugin sent away (module off): said once already
+            turned_away.discard(ws)
+            clients.discard(ws)
         else:
             clients.discard(ws)
             log(f"page disconnected ({len(clients)} open)")
@@ -619,6 +623,7 @@ async def page_messages(ws):
                 log("our Stream Deck plugin tried to connect - the Stream Deck module is off (app: Stream Deck > "
                     "Turn on), so it was turned away")
                 config["deck_refused"] = True
+            turned_away.add(ws)
             await ws.close(1008, "stream deck module off")
             return
         if msg.get("hello") == "streamdeck":             # a Stream Deck plugin, not an MFD page
