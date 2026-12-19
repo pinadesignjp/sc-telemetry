@@ -46,12 +46,10 @@
   .qt .qphase { margin: 10px 0 8px; font-size: 46px; letter-spacing: .1em; text-align: center; padding: 2px 0; border-radius: 3px; }
   .qt .qphase.spool, .qt .qphase.lost { color: #000; background: var(--minor); }
   .qt .qphase.ready, .qt .qphase.calib, .qt .qphase.align { color: #000; background: var(--fg); }
-  .qt .qphase.align { animation: qpulse .6s ease-in-out infinite alternate; }
   .qt .qphase.travel { color: #000; background: var(--ok); }
   .qt .qphase.cool { color: var(--minor); border: 2px solid var(--minor); }
-  .qt .qphase.drop { color: var(--ok); border: 2px solid var(--ok); animation: qpulse .3s ease-in-out infinite alternate; }
+  .qt .qphase.drop { color: var(--ok); border: 2px solid var(--ok); }
   .qt .qphase.off { color: var(--faint); border: 1px solid var(--faint); font-size: 30px; }
-  @keyframes qpulse { to { filter: brightness(.65); } }
   .qt .qm { font-size: 17px; color: var(--dim); margin: 10px 0 4px; display: flex; justify-content: space-between; }
   .qt .qm b { font-weight: normal; color: var(--fg); font-size: 24px; } .qt .qm b.ok { color: var(--ok); }
   .qt .qbar { height: 20px; border: 1px solid var(--faint); position: relative; }
@@ -65,12 +63,27 @@
   .qt .qeta span { font-size: 96px; line-height: 1; color: var(--ok); }
   .qt .qlog { flex: 1 1 0; min-height: 56px; margin-top: 12px; border: 1px solid var(--faint); padding: 6px 10px;
     font-size: 17px; letter-spacing: .06em; display: flex; flex-direction: column; }
-  .qt .qlog .ql { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .qt .qlog .ql { flex: 1; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 14px); mask-image: linear-gradient(transparent, #000 14px); display: flex; flex-direction: column; justify-content: flex-end; }
   .qt .qlog .t { font-size: 12px; color: var(--dim); letter-spacing: .18em; margin-bottom: 3px; }
-  .qt .qlog div.l { display: flex; justify-content: space-between; padding: 1px 0; white-space: nowrap; overflow: hidden; }
-  .qt .qlog .done { color: var(--dim); } .qt .qlog .done em { color: var(--ok); font-style: normal; }
-  .qt .qlog .act { color: var(--fg); } .qt .qlog .act em { color: var(--minor); font-style: normal; animation: blink .5s steps(1) infinite; }
-  .qt .qlog .warn { color: var(--minor); } .qt .qlog .warn em { font-style: normal; }
+  .qt .qlog div.l { flex: none; display: flex; justify-content: space-between; padding: 1px 0; white-space: nowrap; overflow: hidden; }
+  /* animated nav computer: everything moving is computed from the clock each redraw (CSS animations restart at 15 fps) */
+  .qt .qlog .done { color: var(--dim); } .qt .qlog .act { color: var(--fg); } .qt .qlog .warn { color: var(--minor); }
+  .qt .qlog .red { color: var(--major); } .qt .qlog .commit span:first-child { background: var(--fg); color: #000; padding: 0 6px; }
+  .qt .qlog em { font-style: normal; font-size: 13px; letter-spacing: .1em; align-self: center; }
+  .qt .qlog em.k { color: var(--ok); } .qt .qlog em.w { color: var(--minor); } .qt .qlog em.r { color: var(--major); }
+  .qt .qlog em.d { color: var(--dim); } .qt .qlog em.f { color: #fff; }
+  .qt .qlog i.cur { display: inline-block; width: 9px; height: 16px; background: var(--fg); vertical-align: -2px; margin-left: 2px; }
+  .qt .qlog .qch { display: flex; justify-content: space-between; align-items: center; flex: none;
+    border-bottom: 1px solid #0e2a34; padding-bottom: 3px; margin-bottom: 2px; }
+  .qt .qlog .qch pre { margin: 0; font: 12px/15px Consolas, "Cascadia Mono", monospace; color: var(--faint); }
+  .qt .qlog .qnf { display: flex; justify-content: space-between; flex: none; font-size: 10px; letter-spacing: .18em; color: var(--faint);
+    border-top: 1px solid #0e2a34; margin-top: 3px; padding-top: 2px; }
+  .qt .qseg { display: flex; gap: 2px; height: 18px; } .qt .qseg i { flex: 1; background: #0b2630; }
+  .qt .qseg i.on { background: var(--fg); } .qt .qseg.ok i.on { background: var(--ok); } .qt .qseg.amb i.on { background: var(--minor); }
+  .qt .qseg i.on.sh { background: #d8f6ff; }
+  .qt .qfly { position: relative; overflow: hidden; } .qt .qfly .qeta span { font-size: 80px; } .qt .qfly > div { position: relative; }
+  .qt .qfly .st { position: absolute; height: 1px; background: linear-gradient(90deg, transparent, var(--fg)); }
+  .qt .qfly .fx { position: absolute; inset: 0; } .qt .qfly .scan { background: repeating-linear-gradient(0deg, rgba(99,214,255,.10) 0 1px, transparent 1px 3px); }
   .qt .qbox { display: flex; gap: 10px; margin-top: auto; padding-top: 12px; flex: none; }
   .qt .qbox div { flex: 1; border: 1px solid var(--faint); padding: 6px 4px; font-size: 14px; color: var(--dim); text-align: center; overflow: hidden; }
   .qt .qbox b { display: block; font-size: 28px; font-weight: normal; color: var(--fg); white-space: nowrap; }
@@ -1059,16 +1072,28 @@ function updateModes() {
 // ===== QT page (5.0 quantum travel) + the "nav computer" sequence =====
 // The sequence words are made up; their timing is not: each line ticks when a real value passes its mark
 // (spool %, calibration %, align/jump state, ETA). Names come from the game (where you are, the destination).
+// Lines are [at, text, options]; "at" is in the phase's own unit: spool (SPOOL, COOL), calibration (CALIB), seconds into
+// the phase for the rest. The fiction stays in the words: no line stands for a real ship system or reading.
 const QT_SEQ = {
-  SPOOL:  [[0, "QUANTUM DRIVE · POWER-UP"], [.15, "CORE CHARGE"], [.45, "FIELD COIL SYNC"], [.75, "CONTAINMENT · STABLE"], [1, "DRIVE SPOOLED"]],
-  READY:  [[0, "NAV COMPUTER · ONLINE"], [0, "LOCAL FRAME · {here}"], [2, "AWAITING TARGET"]],
-  CALIB:  [[0, "TARGET LOCK · ACQUIRED"], [.1, "STAR FIX · TRIANGULATING"], [.3, "GRAVITY WELLS · MAPPING"],
-           [.55, "TRAJECTORY · PLOTTING"], [.8, "PATH CHECK"], [1, "SOLUTION LOCKED"]],
-  ALIGN:  [[0, "SOLUTION LOCKED"], [0, "DESTINATION · {dest}"], [.25, "VECTOR ALIGNMENT"], [2, "JUMP COMMIT"]],
-  TRAVEL: [[0, "JUMP COMMITTED"], [0, "ROUTE · {from} → {dest}"], [.5, "MIDCOURSE · ON PROFILE"], [.85, "EXIT PREP"]],
-  DROP:   [[0, "QUANTUM DROP"], [.3, "DRIVE · SPOOL-DOWN"], [.65, "FRAME RE-SYNC · {here}"]],
-  COOL:   [[0, "ARRIVED · {here}"], [.05, "DRIVE · HEAT DUMP"], [.5, "RECHARGE"], [1, "DRIVE READY"]],
+  SPOOL:  [[0, "DRIVE POWER · ENGAGE"], [.12, "COOLANT LOOP · PRIMED"], [.3, "FIELD EMITTERS · CHARGING"], [.55, "CONTAINMENT · BUILDING"],
+           [.82, "CORE · AT POTENTIAL"]],
+  READY:  [[0, "NAV COMPUTER · ONLINE"], [.4, "LOCAL FRAME · {here}"], [.8, "AWAITING TARGET"]],
+  CALIB:  [[0, "NAV DATASET · SYNCHRONIZED"], [.05, "NAV SOLUTION · REQUESTED"], [.1, "STAR FIX · 3 OF 3"], [.14, "ROUTE · FROM {here}"],
+           [.24, "MASS SHADOW · SCANNING", { risk: .5, res: "MASS SHADOW · CLEAR" }], [.38, "GRAV WELL MAP · LOADED"],
+           [.55, "GRAV SHEAR · COMPENSATING", { risk: .78, res: "GRAV SHEAR · NOMINAL" }], [.7, "TRAJECTORY · CONVERGING"],
+           [.97, "SOLUTION · LOCKED"]],
+  ALIGN:  [[0, "ALIGN TO VECTOR"], [.35, "EXIT CORRIDOR · CLEAR"], [.7, "FIELD · FOLDING"], [1, "COMMIT", { commit: 1 }]],
+  TRAVEL: [[0, "IN QUANTUM · {dest}"], [.5, "FIELD · STABLE"], [3, "COURSE CHECK · Δ 0.002"], [12, "COURSE CHECK · Δ 0.001"],
+           [22, "COURSE CHECK · Δ 0.001"], [1e9, "EXIT VECTOR · ARMED", { exit: 1 }]],
+  DROP:   [[0, "QUANTUM DROP"], [.6, "DRIVE · SPOOL-DOWN"], [1.2, "FRAME RE-SYNC · {here}"]],
+  COOL:   [[0, "{arr}"], [.02, "{var}"], [.06, "DRIVE · HEAT DUMP"], [.3, "EMITTERS · DISCHARGE"], [.6, "RECHARGE"], [.97, "DRIVE · READY"]],
+  LOST:   [[0, "!! FIELD COLLAPSE", { red: 1 }], [.4, "EMERGENCY DROP", { red: 1 }], [1.3, "POSITION FIX · {here}"], [2.2, "DRIVE · SAFED"]],
 };
+const QT_UNIT = { SPOOL: "spool", COOL: "spool", CALIB: "cal" };
+// CSR's commercial nav computer up front; NAVAC (the owner's lore: a quiet analysis layer behind it) only in the footer
+const QT_FOOT = { TRAVEL: "TELEMETRY ACTIVE", DROP: "ANALYSIS ACTIVE", COOL: "TRANSMISSION QUEUED", LOST: "DEVIATION DETECTED" };
+const QT_EXIT_S = 5;                           // last seconds of a jump of 10 s or more: countdown amber, "exit vector armed"
+const qlines = { key: "", at: [], res: [] };   // when each line of the current sequence appeared / resolved
 const QT_TITLE = { SPOOL: "SPOOLING", READY: "READY", CALIB: "CALIBRATING", ALIGN: "ALIGNING", TRAVEL: "IN QUANTUM",
                    DROP: "QT DROP", COOL: "COOLDOWN", OFF: "NAV OFF" };
 const QT_DROP_S = 2;                           // the QT DROP banner after leaving quantum, then COOLDOWN
@@ -1108,7 +1133,8 @@ function trackQT() {                           // every frame, whichever page is
                     || (j.lastEta == null && j.lastDist == null);
     if (arrived) {
       qt.after = { t: now };
-      qt.last = { dur: now - j.t0, dist: j.dist0, dest: j.dest || qtHere() };
+      const dur = now - j.t0;                  // measured jump time vs the ETA the game gave at the start (NAVAC flavour, real numbers)
+      qt.last = { dur, dist: j.dist0, dest: j.dest || qtHere(), vari: j.eta0 >= 5 ? (dur - j.eta0) / j.eta0 * 100 : null };
     } else {                                   // cut short: no QT DROP, but the same recharge cooldown afterwards
       qt.lost = now;
       qt.after = { t: now - QT_DROP_S, cut: now };
@@ -1126,7 +1152,7 @@ function trackQT() {                           // every frame, whichever page is
   if (qt.jump) {
     if (dest) qt.jump.dest = dest;
     if (dist != null) { qt.jump.lastDist = dist; if (dist > (qt.jump.dist0 || 0)) qt.jump.dist0 = dist; }
-    if (eta != null) qt.jump.lastEta = eta;
+    if (eta != null) { qt.jump.lastEta = eta; if (qt.jump.eta0 == null) qt.jump.eta0 = eta; }
   }
 }
 const qtT = s => s == null || !isFinite(s) ? "—" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -1138,30 +1164,88 @@ function qtDist(m) {                          // as the game's HUD does: m, km, 
   if (m < 1e9) return one(m / 1e6, "Mm");
   return one(m / 1e9, "Gm");
 }
-function qtLog(ph, now, p) {
-  const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-  const here = qtHere() || "—", dest = (qt.jump && qt.jump.dest) || V("quantum_travel.destination.display_name") || "—";
-  const sub = t => esc(t.replace("{here}", here.toUpperCase()).replace("{dest}", dest.toUpperCase())
-                        .replace("{from}", ((qt.jump && qt.jump.from) || here).toUpperCase()));
-  if (qtLost(ph, now))
-    return `<div class="qlog"><div class="t">NAV COMPUTER</div><div class="ql"><div class="l warn"><span>JUMP INTERRUPTED</span><em>!</em></div>
-      <div class="l warn"><span>SOLUTION LOST</span></div>
-      <div class="l warn"><span>${ph === "SPOOL" ? "DRIVE · RE-SPOOLING" : "RECALCULATING"}</span><em>…</em></div></div></div>`;
-  const seq = QT_SEQ[ph]; if (!seq) return "";
-  const named = dest !== "—";                  // short hops come without a destination name
-  const rows = [];
-  for (let i = 0; i < seq.length; i++) {
-    const [at, txt0] = seq[i], next = i + 1 < seq.length ? seq[i + 1][0] : 99;
-    if (p < at) break;
-    let txt = txt0;
-    if (!named && txt.includes("{dest}")) {
-      if (!txt.startsWith("ROUTE")) continue;
-      txt = "ROUTE · FROM {from}";
-    }
-    const done = (at >= 1 && p >= 1) || p >= next;
-    rows.push(`<div class="l ${done ? "done" : "act"}"><span>${sub(txt)}</span><em>${done ? "✓" : "…"}</em></div>`);
+const qtHash = n => { n = Math.sin(n * 12.9898) * 43758.5453; return n - Math.floor(n); };
+function qtSeg(v, cls, now) {                  // segmented bar with a light running through the lit part
+  const n = 24, on = Math.round(Math.max(0, Math.min(1, v)) * n), sh = Math.floor(now * 18) % (n + 8);
+  let h = "";
+  for (let i = 0; i < n; i++) h += `<i class="${i < on ? "on" + (i === sh || i === sh - 1 ? " sh" : "") : ""}"></i>`;
+  return `<div class="qseg ${cls}">${h}</div>`;
+}
+function qtChatter(ph, now, sp, cal, eta, pt) { // solver numbers: made up, but driven by the real values
+  const q = Math.floor(now * 10), n = k => qtHash(q * 7 + k), hx = k => Math.floor(n(k) * 65535).toString(16).toUpperCase().padStart(4, "0");
+  switch (ph) {
+    case "SPOOL": return [`EMITTER ${String(Math.min(12, 1 + Math.floor(sp * 12))).padStart(2)}/12  ${(sp * 4.2 + .05 * n(1)).toFixed(2)} TV`,
+                          `CORE TEMP ${Math.round(310 + sp * 1900 + 20 * n(2))} K`, `FLUX ${(sp * 100).toFixed(1)}%`];
+    case "CALIB": return [`ITER ${String(Math.floor(now * 137) % 10000).padStart(4, "0")}  RES ${(Math.pow(10, -1 - 5 * cal) * (1 + .4 * n(1))).toExponential(1)}`,
+                          `EPHEM ${hx(2)}:${hx(3)}  σ ${(.9 - .8 * cal + .05 * n(4)).toFixed(2)}`, `FIX ${(n(5) * 180 - 90).toFixed(3)} ${(n(6) * 360 - 180).toFixed(3)}`];
+    case "READY": return [cal >= 1 ? "SOLUTION HELD  RES 1.0e-6" : "NO TARGET", `DRIFT ${(n(1) * .004).toFixed(4)}°`, "CORE AT POTENTIAL"];
+    case "ALIGN": { const e = Math.max(0, 1.8 * (1 - pt / 1.1)) + (pt < 1.1 ? .02 * n(1) : 0);
+                    return [`VECTOR ERR ${e.toFixed(3)}°`, `ROLL ${(e * 3).toFixed(2)}°`, pt > 1 ? "LOCK" : "SLEW"]; }
+    case "TRAVEL": return [`FIELD COH ${(.996 + .0035 * n(1)).toFixed(4)}  PATH Δ ${(n(2) * .003).toFixed(4)}`, `TAU ${eta == null ? "—" : (+eta).toFixed(2) + " s"}`];   // 2 lines: room is tight in travel
+    case "DROP": return [`DECEL ${Math.max(0, 99 - pt * 60).toFixed(0)}%`, "FRAME SYNC " + (pt > 1.2 ? "OK" : "…"), `HEAT ${Math.round(96 - pt * 8)}%`];
+    case "COOL": return [`HEAT ${Math.round(90 * (1 - sp))}%`, `RECHARGE ${(sp * 100).toFixed(0)}%`, "FIELD DISCHARGED"];
+    case "LOST": return [`FIELD COH ${(.3 * n(1)).toFixed(4)}`, "!! SOLUTION LOST", "DRIVE SAFING"];
   }
-  return `<div class="qlog"><div class="t">NAV COMPUTER</div><div class="ql">${rows.join("")}</div></div>`;
+  return ["", "", ""];
+}
+function qtReticle(ph, now, cal, pt) {
+  let gap = 22, col = "#2c6378", dot = false;
+  if (ph === "CALIB") { gap = 5 + 18 * (1 - cal); col = "#63d6ff"; }
+  else if (ph === "READY") { gap = cal >= 1 ? 5 : 18; col = "#63d6ff"; dot = cal >= 1; }
+  else if (ph === "ALIGN") { gap = pt < 1 ? 5 + 8 * Math.abs(Math.sin(pt * 20)) * (1 - pt) : 4; col = pt < 1 ? "#63d6ff" : "#5dffa8"; dot = pt >= 1; }
+  else if (ph === "TRAVEL") { gap = 4; col = "#5dffa8"; dot = true; }
+  else if (ph === "LOST") { gap = 16 + 5 * qtHash(Math.floor(now * 12)); col = "#ff4a3a"; }
+  else if (ph === "SPOOL") { gap = 20; col = "#ffbf3a"; }
+  const c = 24, br = a => `<path transform="rotate(${a} ${c} ${c})" d="M${c - 5} ${c - gap - 5}h10M${c} ${c - gap}v-5" stroke="${col}" stroke-width="2" fill="none"/>`;
+  return `<svg width="48" height="48"><circle cx="${c}" cy="${c}" r="22" stroke="${col}" stroke-opacity=".35" fill="none" stroke-dasharray="4 6"
+    transform="rotate(${(now * 40) % 360} ${c} ${c})"/>${br(0) + br(90) + br(180) + br(270)}${dot ? `<circle cx="${c}" cy="${c}" r="2.5" fill="${col}"/>` : ""}</svg>`;
+}
+function qtLog(ph, now) {
+  const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const lost = qtLost(ph, now), sq = lost ? "LOST" : ph, seq = QT_SEQ[sq]; if (!seq) return "";
+  const sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
+  const etaRaw = V("quantum_travel.eta_seconds"), eta = etaRaw == null ? null : +etaRaw;
+  const t0 = lost ? qt.lost : qt.since, pt = now - t0;
+  const p = QT_UNIT[sq] === "spool" ? sp : QT_UNIT[sq] === "cal" ? cal : pt;
+  const key = sq + ":" + t0;
+  if (qlines.key !== key) { qlines.key = key; qlines.at = []; qlines.res = []; }
+  const here = qtHere() || "—", dest = (qt.jump && qt.jump.dest) || V("quantum_travel.destination.display_name") || "";
+  const exitArmed = ph === "TRAVEL" && qt.jump && qt.jump.eta0 >= 10 && eta != null && eta < QT_EXIT_S;
+  const L = qt.last, vari = !L ? "" : L.lost ? "TRANSIT · INCOMPLETE"
+    : L.vari == null ? "TRANSIT RECORDED · INSUFFICIENT DATA" : `TRANSIT RECORDED · Δ ${L.vari >= 0 ? "+" : ""}${L.vari.toFixed(1)}%`;
+  const arr = !L ? "ARRIVED · " + here : (L.lost ? "STOPPED · " : "ARRIVED · ") + L.dest;
+  const lines = [];
+  seq.forEach(([at, txt0, o = {}], i) => {
+    if (!qlines.at[i] && (o.exit ? exitArmed : p >= at - 1e-6)) {   // lines that come due together still type out one after another
+      const prev = Math.max(0, ...qlines.at.filter(Boolean));
+      qlines.at[i] = Math.max(now, prev + .25);
+    }
+    if (o.risk && qlines.at[i] && !qlines.res[i] && p >= o.risk) qlines.res[i] = Math.max(now, qlines.at[i] + .6);
+    if (!qlines.at[i] || now < qlines.at[i]) return;
+    let txt = txt0;
+    if (txt.includes("{dest}")) txt = dest ? txt.replace("{dest}", dest) : txt.replace(" · {dest}", "");
+    txt = txt.replace("{arr}", arr).replace("{var}", vari).replace("{here}", here);
+    if (!txt) return;
+    lines.push({ i, t: qlines.at[i], txt: txt.toUpperCase(), o });
+  });
+  const rows = lines.map((l, k) => {
+    const last = k === lines.length - 1, res = qlines.res[l.i] && now >= qlines.res[l.i];
+    let txt = res ? l.o.res.toUpperCase() : l.txt, cls = "done", em = "";
+    const n = Math.floor((now - l.t) * 45), typing = !res && n < txt.length;
+    if (l.o.red) { cls = "red"; em = `<em class="r">!!</em>`; }
+    else if (l.o.risk && !res) { cls = "warn"; em = `<em class="w" style="opacity:${Math.sin(now * 10) > 0 ? 1 : .3}">▲ CHECK</em>`; }
+    else if (res) em = `<em class="${now - qlines.res[l.i] < .3 ? "f" : "k"}">CLEAR</em>`;
+    else if (l.o.exit) { cls = "warn"; }
+    else if (!last) em = `<em class="${now - lines[k + 1].t < .3 ? "f" : "k"}">[ OK ]</em>`;
+    else if (!typing && !l.o.commit) em = `<em class="d">${".".repeat(1 + Math.floor(now * 3) % 3)}</em>`;
+    if (last && !l.o.red && !l.o.exit && !(l.o.risk && !res)) cls = "act";
+    if (l.o.commit) cls += " commit";
+    const cur = last && !l.o.commit && (typing || Math.floor(now * 2.5) % 2 === 0) ? '<i class="cur"></i>' : "";
+    return `<div class="l ${cls}"><span>${esc(typing ? txt.slice(0, n) : txt)}${cur}</span>${em}</div>`;
+  });
+  const ch = qtChatter(sq, now, sp, cal, eta, pt);
+  return `<div class="qlog"><div class="qch"><div><div class="t">CSR NAVIGATION SYSTEMS</div><pre>${esc(ch.join("\n"))}</pre></div>${qtReticle(sq, now, cal, pt)}</div>
+    <div class="ql">${rows.join("")}</div><div class="qnf"><span>NAVAC INTEGRATION</span><span>${QT_FOOT[sq] || "NOMINAL"}</span></div></div>`;
 }
 function qtPage(sid) {
   const now = performance.now() / 1000, ph = qt.phase;
@@ -1171,7 +1255,14 @@ function qtPage(sid) {
   const arm = g("actor.state.location.armistice_zone");
   const auto = sid && sv[sid].navAuto ? " · AUTO" : "";
   const hdr = `<div class="qhdr"><span>QT${auto}</span><span class="loc">${esc(h.join(" › "))}${arm ? '<span class="arm">ARMISTICE</span>' : ""}</span></div>`;
-  const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}">${lost ? "INTERRUPTED" : QT_TITLE[ph]}</div>`;
+  const pt = now - qt.since, etaNow = V("quantum_travel.eta_seconds");
+  const exitArmed = ph === "TRAVEL" && qt.jump && qt.jump.eta0 >= 10 && etaNow != null && +etaNow < QT_EXIT_S;
+  let bst = "";                                // banner effects, from the clock (the panel redraws at 15 fps)
+  if (lost) bst = now - qt.lost < 1.5 && Math.floor(now * 9) % 3 === 0 ? "opacity:.35" : "";
+  else if (ph === "ALIGN") bst = Math.sin(2 * Math.PI * (2 + 5 * pt) * pt) > -.2 ? "" : "opacity:.3";
+  else if (ph === "DROP") bst = `box-shadow:0 0 ${(8 + 8 * Math.sin(now * 8)).toFixed(0)}px var(--ok) inset`;
+  else if (exitArmed) bst = "background:var(--minor)";
+  const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}" style="${bst}">${lost ? "INTERRUPTED" : QT_TITLE[ph]}</div>`;
   const qf = V("flight.instruments.quantum_fuel"), qfs = qf == null ? "—" : qf >= 0.9995 ? "100%" : (qf * 100).toFixed(1) + "%";   // a jump uses well under 1%
   const sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
   const pct = x => `calc(${Math.max(0, Math.min(1, x)) * 100}% - 2px)`;
@@ -1180,20 +1271,28 @@ function qtPage(sid) {
   if (ph === "TRAVEL" && qt.jump) {
     const el = now - qt.jump.t0, eta = V("quantum_travel.eta_seconds");
     p = eta == null ? 0 : el / (el + +eta);
-    body = `<div class="qdest c">DESTINATION<b>${esc(qt.jump.dest || "—")}</b></div>
-      <div class="qeta"><small>ARRIVAL IN</small><span>${qtT(eta == null ? null : Math.ceil(+eta))}</span></div>
-      <div class="qbar"><i class="ok" style="width:${pct(p)}"></i></div>
+    let fx = "";                               // streaks behind the countdown (slower near the exit), a flash on entry
+    for (let i = 0; i < 14; i++) {
+      const y = 4 + qtHash(i + 1) * 150, w = 40 + qtHash(i + 9) * 110, v = (300 + qtHash(i + 3) * 700) * (exitArmed ? .4 : 1);
+      const x = 456 - ((qtHash(i + 5) * 900 + now * v) % (456 + w + 40));
+      fx += `<i class="st" style="top:${y.toFixed(0)}px;left:${x.toFixed(0)}px;width:${w.toFixed(0)}px;opacity:${(.12 + .25 * qtHash(i + 7)).toFixed(2)}"></i>`;
+    }
+    if (pt < .3) fx += `<i class="fx" style="background:rgba(216,246,255,${(.55 * (1 - pt / .3)).toFixed(2)})"></i>`;
+    body = `<div class="qfly">${fx}<div class="qdest c">${qt.jump.dest ? "DESTINATION" : "SHORT JUMP"}<b>${esc(qt.jump.dest || "·  ·  ·")}</b></div>
+      <div class="qeta"><small>ARRIVAL IN</small><span${exitArmed ? ' style="color:var(--minor)"' : ""}>${qtT(eta == null ? null : Math.ceil(+eta))}</span></div></div>
+      ${qtSeg(p, "ok", now)}
       ${qtLog(ph, now, p)}
       <div class="qbox"><div>REMAINING<b>${qtDist(+V("quantum_travel.remaining_distance_m") || null)}</b></div>
         <div>IN QT<b>${qtT(el)}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
   } else if (ph === "DROP") {
     p = Math.min(1, (now - qt.after.t) / QT_DROP_S);
-    body = `<div class="qdest c">ARRIVING<b>${esc(qt.last ? qt.last.dest : qtHere() || "—")}</b></div>
+    const scan = pt < .6 ? `<i class="fx scan" style="opacity:${(1 - pt / .6).toFixed(2)}"></i>` : "";
+    body = `<div class="qfly">${scan}<div class="qdest c">ARRIVING<b>${esc(qt.last ? qt.last.dest : qtHere() || "—")}</b></div></div>
       ${qtLog(ph, now, p)}
       <div class="qbox"><div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtDist(qt.last.dist) : "—"}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
   } else if (ph === "COOL") {
     p = sp;
-    body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div><div class="qbar"><i class="amb" style="width:${pct(sp)}"></i></div>
+    body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div>${qtSeg(sp, "amb", now)}
       ${qtLog(ph, now, p)}
       <div class="qbox"><div>${qt.last && qt.last.lost ? "STOPPED AT" : "ARRIVED"}<b style="font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(qt.last ? qt.last.dest : "—")}</b></div>
         <div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtDist(qt.last.dist) : "—"}</b></div></div>`;
@@ -1201,9 +1300,9 @@ function qtPage(sid) {
     p = ph === "SPOOL" ? sp : ph === "CALIB" ? cal : ph === "ALIGN" ? Math.min(.99, (now - qt.since) / 2) : 0;
     const ok = sp >= .999, spd = Math.round(+V("flight.instruments.speed") || 0);
     body = `<div class="qm">DRIVE SPOOL<b class="${ok ? "ok" : ""}">${ok ? "READY" : Math.round(sp * 100) + "%"}</b></div>
-      <div class="qbar"><i class="${ok ? "ok" : "amb"}" style="width:${pct(sp)}"></i></div>
+      ${qtSeg(sp, ok ? "ok" : "amb", now)}
       <div class="qm">CALIBRATION<b>${ph === "ALIGN" ? "LOCKED" : cal > 0 ? Math.round(cal * 100) + "%" : "—"}</b></div>
-      <div class="qbar"><i style="width:${pct(ph === "ALIGN" ? 1 : cal)}"></i></div>
+      ${qtSeg(ph === "ALIGN" ? 1 : cal, "", now)}
       ${ph === "OFF" ? "" : qtLog(ph, now, p)}
       <div class="qbox"><div>QT FUEL<b>${qfs}</b></div><div>SPEED<b>${spd}</b></div><div>LAST JUMP<b>${lastJ}</b></div></div>`;
   }
