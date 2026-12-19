@@ -1078,7 +1078,8 @@ const QT_DROP_S = 2;                           // the QT DROP banner after leavi
 // recharge (spool below 100%) rather than the game's state.
 const QT_ARRIVED_ETA_S = 3, QT_ARRIVED_LEFT = 0.25;
 const QT_LOST_S = 5;                           // how long "JUMP INTERRUPTED" stays up (until a new align at the latest)
-const qtLost = (ph, now) => now - qt.lost < QT_LOST_S && (ph === "SPOOL" || ph === "READY" || ph === "CALIB");
+// held over every phase but a new jump, so the game's IDLE -> COOLDOWN -> IDLE steps after a cut-short jump don't flicker it
+const qtLost = (ph, now) => now - qt.lost < QT_LOST_S && ph !== "TRAVEL" && ph !== "ALIGN" && ph !== "DROP";
 const qt = { phase: "OFF", since: 0, jump: null, last: null, lost: -99, after: null };
 const qtState = () => (V("quantum_travel.state") || "").replace("QUANTUM_TRAVEL_STATE_", "");
 const qtHere = () => { const h = g("actor.state.location.hierarchy") || []; return h.length ? h[h.length - 1].display_name || "" : ""; };
@@ -1090,6 +1091,7 @@ function qtPhase(now) {
   if (qt.after && nav) {                       // just came out of a jump
     if (now - qt.after.t < QT_DROP_S) return "DROP";
     if (s === "COOLDOWN" || sp < 0.999) return "COOL";
+    if (qt.after.cut && now - qt.after.cut < 1) return "COOL";   // the one IDLE frame before the game's COOLDOWN
   }
   if (s === "COOLDOWN") return "COOL";
   if (!nav) return "OFF";
@@ -1107,7 +1109,11 @@ function trackQT() {                           // every frame, whichever page is
     if (arrived) {
       qt.after = { t: now };
       qt.last = { dur: now - j.t0, dist: j.dist0, dest: j.dest || qtHere() };
-    } else qt.lost = now;
+    } else {                                   // cut short: no QT DROP, but the same recharge cooldown afterwards
+      qt.lost = now;
+      qt.after = { t: now - QT_DROP_S, cut: now };
+      qt.last = { dur: now - j.t0, dist: j.dist0 != null && j.lastDist != null ? j.dist0 - j.lastDist : null, dest: qtHere() || "—", lost: true };
+    }
     qt.jump = null;
   }
   const ph = qtPhase(now);
@@ -1166,7 +1172,7 @@ function qtPage(sid) {
   const auto = sid && sv[sid].navAuto ? " · AUTO" : "";
   const hdr = `<div class="qhdr"><span>QT${auto}</span><span class="loc">${esc(h.join(" › "))}${arm ? '<span class="arm">ARMISTICE</span>' : ""}</span></div>`;
   const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}">${lost ? "INTERRUPTED" : QT_TITLE[ph]}</div>`;
-  const qf = V("flight.instruments.quantum_fuel"), qfs = qf == null ? "—" : Math.round(qf * 100) + "%";
+  const qf = V("flight.instruments.quantum_fuel"), qfs = qf == null ? "—" : qf >= 0.9995 ? "100%" : (qf * 100).toFixed(1) + "%";   // a jump uses well under 1%
   const sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
   const pct = x => `calc(${Math.max(0, Math.min(1, x)) * 100}% - 2px)`;
   const lastJ = qt.last ? qtT(qt.last.dur) : "—";
@@ -1189,7 +1195,7 @@ function qtPage(sid) {
     p = sp;
     body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div><div class="qbar"><i class="amb" style="width:${pct(sp)}"></i></div>
       ${qtLog(ph, now, p)}
-      <div class="qbox"><div>ARRIVED<b style="font-size:20px">${esc(qt.last ? qt.last.dest : "—")}</b></div>
+      <div class="qbox"><div>${qt.last && qt.last.lost ? "STOPPED AT" : "ARRIVED"}<b style="font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(qt.last ? qt.last.dest : "—")}</b></div>
         <div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtDist(qt.last.dist) : "—"}</b></div></div>`;
   } else {
     p = ph === "SPOOL" ? sp : ph === "CALIB" ? cal : ph === "ALIGN" ? Math.min(.99, (now - qt.since) / 2) : 0;
