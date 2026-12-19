@@ -34,6 +34,41 @@
     font-size: 22px; color: var(--minor); border: 1px dashed var(--faint); background: #000c; }
   .overlay small { display: block; font-size: 14px; color: var(--dim); margin-top: 6px; }
 
+  /* QT page (quantum travel, 5.0): everything scoped under .qt */
+  .qt .qhdr { display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; white-space: nowrap;
+    color: var(--dim); letter-spacing: .12em; border-bottom: 1px solid var(--faint); padding-bottom: 6px; overflow: hidden; }
+  .qt .qhdr .loc { letter-spacing: .04em; font-size: 18px; color: var(--fg); }
+  .qt .qhdr .arm { font-size: 13px; color: var(--ok); border: 1px solid #1f5a3c; padding: 0 5px; margin-left: 6px; border-radius: 2px; }
+  .qt .qphase { margin: 10px 0 8px; font-size: 46px; letter-spacing: .1em; text-align: center; padding: 2px 0; border-radius: 3px; }
+  .qt .qphase.spool, .qt .qphase.lost { color: #000; background: var(--minor); }
+  .qt .qphase.ready, .qt .qphase.calib, .qt .qphase.align { color: #000; background: var(--fg); }
+  .qt .qphase.align { animation: qpulse .6s ease-in-out infinite alternate; }
+  .qt .qphase.travel { color: #000; background: var(--ok); }
+  .qt .qphase.cool { color: var(--minor); border: 2px solid var(--minor); }
+  .qt .qphase.off { color: var(--faint); border: 1px solid var(--faint); font-size: 30px; }
+  @keyframes qpulse { to { filter: brightness(.65); } }
+  .qt .qm { font-size: 17px; color: var(--dim); margin: 10px 0 4px; display: flex; justify-content: space-between; }
+  .qt .qm b { font-weight: normal; color: var(--fg); font-size: 24px; } .qt .qm b.ok { color: var(--ok); }
+  .qt .qbar { height: 20px; border: 1px solid var(--faint); position: relative; }
+  .qt .qbar i { position: absolute; left: 1px; top: 1px; bottom: 1px; background: var(--fg); }
+  .qt .qbar i.ok { background: var(--ok); } .qt .qbar i.amb { background: var(--minor); }
+  .qt .qdest { margin-top: 6px; font-size: 15px; color: var(--dim); letter-spacing: .12em; }
+  .qt .qdest b { display: block; font-size: 36px; font-weight: normal; color: var(--fg); letter-spacing: .02em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qt .qdest.c { text-align: center; margin-top: 2px; }
+  .qt .travel-log .qlog { min-height: 76px; margin-top: 10px; }
+  .qt .qeta { text-align: center; margin-top: 6px; } .qt .qeta small { display: block; font-size: 15px; color: var(--dim); letter-spacing: .15em; }
+  .qt .qeta span { font-size: 96px; line-height: 1; color: var(--ok); }
+  .qt .qlog { margin-top: 12px; border: 1px solid var(--faint); padding: 6px 10px; min-height: 128px; font-size: 17px; letter-spacing: .06em; }
+  .qt .qlog .t { font-size: 12px; color: var(--dim); letter-spacing: .18em; margin-bottom: 3px; }
+  .qt .qlog div.l { display: flex; justify-content: space-between; padding: 1px 0; white-space: nowrap; overflow: hidden; }
+  .qt .qlog .done { color: var(--dim); } .qt .qlog .done em { color: var(--ok); font-style: normal; }
+  .qt .qlog .act { color: var(--fg); } .qt .qlog .act em { color: var(--minor); font-style: normal; animation: blink .5s steps(1) infinite; }
+  .qt .qlog .warn { color: var(--minor); } .qt .qlog .warn em { font-style: normal; }
+  .qt .qbox { display: flex; gap: 10px; margin-top: 12px; }
+  .qt .qbox div { flex: 1; border: 1px solid var(--faint); padding: 6px 4px; font-size: 14px; color: var(--dim); text-align: center; overflow: hidden; }
+  .qt .qbox b { display: block; font-size: 28px; font-weight: normal; color: var(--fg); white-space: nowrap; }
+
   /* systems board */
   .sys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 6px; }
   .sys div { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px;
@@ -189,6 +224,7 @@
 //   ?screens=flight     one screen, fitted to the window (largest centred square); systems,flight = two side by side
 //   ?debug=1            show the link / last-presses box (always on in the default layout, where it sits in the bezel gap)
 const q = new URLSearchParams(location.search), n = (k, d) => (q.has(k) ? +q.get(k) : d);
+const TAB_LABEL = { NAV: "QT" };   // shown on the tab; the page keeps its old name so saved layouts still work
 const SETS = {   // page buttons (top row, OSB 1-5) and annunciator strip per set
   systems: { tabs: ["PWR", "WPN", "ALRT", "BIO", "GND"], ann: "sys", device: "b351" },
   flight:  { tabs: ["FLT", "IFCS", "NAV", null, null],   ann: "flt", device: "b352" },
@@ -347,7 +383,7 @@ function connect() {
     if (m.hub) hubSt = m.hub;
     if (!("status" in m)) return;                              // hub-only update (mute changed)
     link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
-    if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); }
+    if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); trackQT(); }
   };
 }
 setInterval(() => { fps = fpsCount; fpsCount = 0; }, 1000);
@@ -631,16 +667,7 @@ const BODY = {
       <div class="cpl ${cpl ? "" : "dec"}">${cpl ? "COUPLED" : "DECOUPLED"}</div>
       ${chips(true)}${gMeter()}${boostMeter()}${h2Meter()}</div>`;
   },
-  NAV(sid) {
-    const spd = +V("flight.instruments.speed") || 0;
-    const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
-    return `<div class="fl" style="display:flex;flex-direction:column;gap:12px">
-      <div class="title" style="margin:8px 0 0">NAV MODE · QDRV ${q || "—"}${sid && sv[sid].navAuto ? " · AUTO" : ""}</div>
-      <div class="big2" style="font-size:64px">${Math.round(spd)}<small>m/s</small></div>
-      ${chips(true)}${h2Meter()}${boostMeter()}
-      <div class="boxes"><div>SHIELDS<b>${pw("shield_generators") ? "ON" : "OFF"}</b></div><div>G<b>${(+V("flight.instruments.g_meter.current") || 0).toFixed(1)}</b></div></div>
-      <div class="note">Quantum travel state and QT fuel arrive with 5.0 telemetry.</div></div>`;
-  },
+  NAV(sid) { return qtPage(sid); },
   LAND() {
     const RMAX = LAND_TAPE_M, VMAX = 20;
     let ra = radarAlt();
@@ -1023,13 +1050,120 @@ function updateModes() {
   updateNav(dens);
 }
 
+// ===== QT page (5.0 quantum travel) + the "nav computer" sequence =====
+// The sequence words are made up; their timing is not: each line ticks when a real value passes its mark
+// (spool %, calibration %, align/jump state, ETA). Names come from the game (where you are, the destination).
+const QT_SEQ = {
+  SPOOL:  [[0, "QUANTUM DRIVE · POWER-UP"], [.15, "CORE CHARGE"], [.45, "FIELD COIL SYNC"], [.75, "CONTAINMENT · STABLE"], [1, "DRIVE SPOOLED"]],
+  READY:  [[0, "NAV COMPUTER · ONLINE"], [0, "LOCAL FRAME · {here}"], [2, "AWAITING TARGET"]],
+  CALIB:  [[0, "TARGET LOCK · ACQUIRED"], [.1, "STAR FIX · TRIANGULATING"], [.3, "GRAVITY WELLS · MAPPING"],
+           [.55, "TRAJECTORY · PLOTTING"], [.8, "PATH CHECK"], [1, "SOLUTION LOCKED"]],
+  ALIGN:  [[0, "SOLUTION LOCKED"], [0, "DESTINATION · {dest}"], [.25, "VECTOR ALIGNMENT"], [2, "JUMP COMMIT"]],
+  TRAVEL: [[0, "JUMP COMMITTED"], [0, "ROUTE · {from} → {dest}"], [.5, "MIDCOURSE · ON PROFILE"], [.85, "EXIT PREP"]],
+  COOL:   [[0, "QUANTUM EXIT · {here}"], [.05, "DRIVE · HEAT DUMP"], [.5, "RECHARGE"], [1, "DRIVE READY"]],
+};
+const QT_TITLE = { SPOOL: "SPOOLING", READY: "READY", CALIB: "CALIBRATING", ALIGN: "ALIGNING", TRAVEL: "IN QUANTUM",
+                   COOL: "COOLDOWN", OFF: "NAV OFF" };
+const QT_LOST_S = 5;                           // how long "JUMP INTERRUPTED" stays up (until a new align at the latest)
+const qtLost = (ph, now) => now - qt.lost < QT_LOST_S && (ph === "SPOOL" || ph === "READY" || ph === "CALIB");
+const qt = { phase: "OFF", since: 0, jump: null, last: null, lost: -99 };
+const qtState = () => (V("quantum_travel.state") || "").replace("QUANTUM_TRAVEL_STATE_", "");
+const qtHere = () => { const h = g("actor.state.location.hierarchy") || []; return h.length ? h[h.length - 1].display_name || "" : ""; };
+function qtPhase() {
+  const nav = V("master_mode.mode") === "VEHICLE_MASTER_MODE_NAVIGATION";
+  const s = qtState(), sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
+  if (s === "TRAVELING") return "TRAVEL";
+  if (s === "ALIGNING") return "ALIGN";
+  if (s === "COOLDOWN") return "COOL";
+  if (!nav) return "OFF";
+  if (sp < 0.999) return "SPOOL";
+  return cal > 0 ? "CALIB" : "READY";
+}
+function trackQT() {                           // every frame, whichever page is showing (jump timing, last jump)
+  const now = performance.now() / 1000, ph = qtPhase();
+  const dest = V("quantum_travel.destination.display_name"), dist = +V("quantum_travel.remaining_distance_m") || null;
+  if (ph !== qt.phase) {
+    if (ph === "TRAVEL") qt.jump = { t0: now, dist0: dist, dest: dest || null, from: qtHere() };
+    if (qt.phase === "TRAVEL" && ph !== "COOL") { qt.lost = now; qt.jump = null; }   // ended without arriving
+    if (ph === "ALIGN" || ph === "TRAVEL") qt.lost = -99;                            // a new attempt: forget it
+    if (qt.phase === "TRAVEL" && ph === "COOL" && qt.jump)
+      qt.last = { dur: now - qt.jump.t0, dist: qt.jump.dist0, dest: qt.jump.dest || qtHere() };
+    qt.phase = ph; qt.since = now;
+  }
+  if (qt.jump && dest) qt.jump.dest = dest;
+  if (ph === "TRAVEL" && qt.jump && dist > (qt.jump.dist0 || 0)) qt.jump.dist0 = dist;
+}
+const qtT = s => s == null || !isFinite(s) ? "—" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const qtKm = m => m == null ? "—" : Math.round(m / 1000).toLocaleString("en") + " km";
+function qtLog(ph, now, p, max = 6) {
+  const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const here = qtHere() || "—", dest = (qt.jump && qt.jump.dest) || V("quantum_travel.destination.display_name") || "—";
+  const sub = t => esc(t.replace("{here}", here.toUpperCase()).replace("{dest}", dest.toUpperCase())
+                        .replace("{from}", ((qt.jump && qt.jump.from) || here).toUpperCase()));
+  if (qtLost(ph, now))
+    return `<div class="qlog"><div class="t">NAV COMPUTER</div><div class="l warn"><span>JUMP INTERRUPTED</span><em>!</em></div>
+      <div class="l warn"><span>SOLUTION LOST</span></div>
+      <div class="l warn"><span>${ph === "SPOOL" ? "DRIVE · RE-SPOOLING" : "RECALCULATING"}</span><em>…</em></div></div>`;
+  const seq = QT_SEQ[ph]; if (!seq) return "";
+  const rows = [];
+  for (let i = 0; i < seq.length; i++) {
+    const [at, txt] = seq[i], next = i + 1 < seq.length ? seq[i + 1][0] : 99;
+    if (p < at) break;
+    const done = (at >= 1 && p >= 1) || p >= next;
+    rows.push(`<div class="l ${done ? "done" : "act"}"><span>${sub(txt)}</span><em>${done ? "✓" : "…"}</em></div>`);
+  }
+  return `<div class="qlog"><div class="t">NAV COMPUTER</div>${rows.slice(-max).join("")}</div>`;
+}
+function qtPage(sid) {
+  const now = performance.now() / 1000, ph = qt.phase;
+  const lost = qtLost(ph, now);
+  const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const h = (g("actor.state.location.hierarchy") || []).map(x => (x.display_name || "").toUpperCase()).slice(-2);
+  const arm = g("actor.state.location.armistice_zone");
+  const auto = sid && sv[sid].navAuto ? " · AUTO" : "";
+  const hdr = `<div class="qhdr"><span>QT${auto}</span><span class="loc">${esc(h.join(" › "))}${arm ? '<span class="arm">ARMISTICE</span>' : ""}</span></div>`;
+  const banner = `<div class="qphase ${lost ? "lost" : ph.toLowerCase()}">${lost ? "INTERRUPTED" : QT_TITLE[ph]}</div>`;
+  const qf = V("flight.instruments.quantum_fuel"), qfs = qf == null ? "—" : Math.round(qf * 100) + "%";
+  const sp = +V("quantum_travel.spool_ratio") || 0, cal = +V("quantum_travel.calibration_ratio") || 0;
+  const pct = x => `calc(${Math.max(0, Math.min(1, x)) * 100}% - 2px)`;
+  const lastJ = qt.last ? qtT(qt.last.dur) : "—";
+  let p = 0, body;
+  if (ph === "TRAVEL" && qt.jump) {
+    const el = now - qt.jump.t0, eta = V("quantum_travel.eta_seconds");
+    p = eta == null ? 0 : el / (el + +eta);
+    body = `<div class="qdest c">DESTINATION<b>${esc(qt.jump.dest || "—")}</b></div>
+      <div class="qeta"><small>ARRIVAL IN</small><span>${qtT(eta == null ? null : Math.ceil(+eta))}</span></div>
+      <div class="qbar"><i class="ok" style="width:${pct(p)}"></i></div>
+      <div class="travel-log">${qtLog(ph, now, p, 3)}</div>
+      <div class="qbox"><div>REMAINING<b>${qtKm(+V("quantum_travel.remaining_distance_m") || null)}</b></div>
+        <div>IN QT<b>${qtT(el)}</b></div><div>QT FUEL<b>${qfs}</b></div></div>`;
+  } else if (ph === "COOL") {
+    p = sp;
+    body = `<div class="qm">DRIVE RECHARGE<b>${Math.round(sp * 100)}%</b></div><div class="qbar"><i class="amb" style="width:${pct(sp)}"></i></div>
+      ${qtLog(ph, now, p)}
+      <div class="qbox"><div>ARRIVED<b style="font-size:20px">${esc(qt.last ? qt.last.dest : "—")}</b></div>
+        <div>LAST JUMP<b>${lastJ}</b></div><div>DISTANCE<b>${qt.last ? qtKm(qt.last.dist) : "—"}</b></div></div>`;
+  } else {
+    p = ph === "SPOOL" ? sp : ph === "CALIB" ? cal : ph === "ALIGN" ? Math.min(.99, (now - qt.since) / 2) : 0;
+    const ok = sp >= .999, spd = Math.round(+V("flight.instruments.speed") || 0);
+    body = `<div class="qm">DRIVE SPOOL<b class="${ok ? "ok" : ""}">${ok ? "READY" : Math.round(sp * 100) + "%"}</b></div>
+      <div class="qbar"><i class="${ok ? "ok" : "amb"}" style="width:${pct(sp)}"></i></div>
+      <div class="qm">CALIBRATION<b>${ph === "ALIGN" ? "LOCKED" : cal > 0 ? Math.round(cal * 100) + "%" : "—"}</b></div>
+      <div class="qbar"><i style="width:${pct(ph === "ALIGN" ? 1 : cal)}"></i></div>
+      ${ph === "OFF" ? "" : qtLog(ph, now, p)}
+      <div class="qbox"><div>QT FUEL<b>${qfs}</b></div><div>SPEED<b>${spd}</b></div><div>LAST JUMP<b>${lastJ}</b></div></div>`;
+  }
+  return `<div class="qt">${hdr}${banner}${body}</div>`;
+}
+
 function updateNav(dens) {
   // NAV page: only when in NAV mode AND high enough to actually use QT (thin enough air); hysteresis on the way back
   const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
-  const nav = q && q !== "OFF" && q !== "UNSPECIFIED";
+  const nav = (q && q !== "OFF" && q !== "UNSPECIFIED") || V("master_mode.mode") === "VEHICLE_MASTER_MODE_NAVIGATION";
   const navScreens = screensWith("NAV");
   const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
-  const navReady = nav && thin;
+  const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState());
+  const navReady = (nav && thin) || inQuantum;
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
     if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
@@ -1055,7 +1189,7 @@ function osbPoint(k, b) {      // centre of OSB k's label spot (adjust mode tick
 }
 const osbsOf = sid => {
   const page = sv[sid].page, map = OSB[page] || {}, o = [];
-  setOf(sid).tabs.forEach((nm, i) => (o[i + 1] = nm && { label: nm, sel: page === nm, tab: nm }));
+  setOf(sid).tabs.forEach((nm, i) => (o[i + 1] = nm && { label: TAB_LABEL[nm] || nm, sel: page === nm, tab: nm }));
   for (let k = 6; k <= 20; k++) o[k] = map[k] || null;
   return o;
 };
