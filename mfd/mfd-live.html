@@ -376,6 +376,7 @@ const RALT_JUMP_M = 100;      // ...only if radar jumped up by more than this to
 const RALT_ECHO_MAX_MS = 25000; // longest dropout seen was 19 s; after this, believe it
 
 // ===== telemetry =====
+let quietLink = false;
 let link = "connecting", F = null, lastFrame = 0, fps = 0, fpsCount = 0, ws;
 // The bridge's "hub" section (newer bridges): it speaks the callouts itself and owns the mute. Without it
 // (older bridge / app) this page plays its own callouts as before.
@@ -402,6 +403,7 @@ function connect() {
     if (m.hub) hubSt = m.hub;
     if (!("status" in m)) return;                              // hub-only update (mute changed)
     link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
+    quietLink = m.status === "connected" && m.note === "quiet";   // 5.0: connected, but the game sends nothing
     if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); trackQT(); }
   };
 }
@@ -530,6 +532,7 @@ const annStrip = sid => `<div class="ann">${ANN[setOf(sid).ann].map(([k, t]) => 
 function overlayBio() {
   if (link === "nobridge") return `NO LINK<small>bridge.py is not running</small>`;
   if (link === "nogame") return `NO GAME<small>start SC with telemetry on</small>`;
+  if (link === "spawn" && quietLink) return `NO DATA<small>is Game Telemetry on in SC (Options &gt; FOIP)?</small>`;
   if (link === "spawn" || !F) return `WAITING<small>frames start once you have spawned</small>`;
   if (performance.now() - lastFrame > 2000) return `STALE<small>no frame for 2 s</small>`;
   if (!g("actor.vitals")) return `NO VITALS<small>no actor data in the stream</small>`;
@@ -538,6 +541,7 @@ function overlayBio() {
 function overlay() {
   if (link === "nobridge") return `NO LINK<small>bridge.py is not running</small>`;
   if (link === "nogame") return `NO GAME<small>start SC with telemetry on</small>`;
+  if (link === "spawn" && quietLink) return `NO DATA<small>is Game Telemetry on in SC (Options &gt; FOIP)?</small>`;
   if (link === "spawn" || !F) return `WAITING<small>frames start once you have spawned</small>`;
   if (performance.now() - lastFrame > 2000) return `STALE<small>no frame for 2 s</small>`;
   if (!g("vehicle.state")) return `NOT SEATED<small>sit in a pilot seat</small>`;

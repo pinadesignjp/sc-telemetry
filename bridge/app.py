@@ -592,6 +592,8 @@ class App:
         light, value = self.status["GAME"]
         if running and h["mode"] == "game" and h.get("auth"):
             light.set(RED); value.configure(text="PASSPHRASE")
+        elif running and h["mode"] == "game" and h.get("quiet"):
+            light.set(AMBER); value.configure(text="NO DATA")
         elif running and h["mode"] == "game":
             state = {"live": (GREEN, "LIVE"), "connected": (AMBER, "SPAWN IN"), "no-game": (AMBER, "WAITING")}
             c, t = state.get(h["game"], (AMBER, "WAITING"))
@@ -701,6 +703,10 @@ class App:
         if h["game"] == "no-game":
             return ("Waiting for Star Citizen. In the game: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry on, "
                     "and its passphrase pasted in Settings. This can stay running.")
+        if h.get("quiet"):
+            return ("Connected, but Star Citizen sends no data. Is telemetry turned on in the game? "
+                    "Options > Comms, FOIP, VR & Head Tracking > Game Telemetry on (and Game Telemetry Actions "
+                    "for key presses). This keeps trying - no need to restart.")
         if h["game"] == "connected":
             return "Connected - data starts once you've spawned in."
         return "Live. Keep this window open (or minimised) while you play."

@@ -862,6 +862,8 @@ def current_alert(message, cx, now, failure=None):
     status = message.get("status")
     if status in ("no-game", "starting"):
         return ("NO", "GAME", AMBER)
+    if status == "connected" and message.get("note") == "quiet":
+        return ("TELEM", "OFF?", AMBER)        # 5.0: connected, no data - Game Telemetry off in SC's FOIP options
     if status == "connected" or "frame" not in message:
         return ("SPAWN", "IN", AMBER)
     if failure and now < failure[1]:

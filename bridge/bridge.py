@@ -86,9 +86,10 @@ latest = {"status": "starting"}        # last message sent, so a page that conne
 stats = {"frames": 0, "since": time.time(), "total": 0}
 # what the app shows: running, mode (game / demo / replay), game (no-game / connected / live),
 # fps, pages, decks, recording (file or None), error (why the bridge couldn't start),
-# auth (5.0: None = fine / not asked, "missing" = the game wants a passphrase, "wrong" = it refused ours)
+# auth (5.0: None = fine / not asked, "missing" = the game wants a passphrase, "wrong" = it refused ours),
+# quiet (5.0: connected and the passphrase accepted, but no frames for QUIET_S - usually Game Telemetry off in SC)
 hub = {"running": False, "mode": None, "game": None, "fps": 0.0, "pages": 0, "decks": 0,
-       "recording": None, "error": None, "auth": None}
+       "recording": None, "error": None, "auth": None, "quiet": False}
 clock = timers.Timers()            # stopwatches + flight timer; the stopwatches survive the app's STOP / START
 log_sinks = []                     # extra log receivers, e.g. the app's log panel: fn(line)
 origins = {}                       # ws -> its Origin header, logged once we know what kind of client it is
@@ -834,9 +835,14 @@ async def probe_actions(stub, pb, metadata=None):
             log(f"game action list: not fetched ({why}), will try again on the next connect")
         probe["why"] = why
         return
-    probe["done"] = True                         # once per bridge run is plenty
     actions = [{"action_name": a.action_name, "category": a.category, "holdable": a.holdable}
                for a in reply.actions]
+    if not actions:                              # 5.0 with Game Telemetry (Actions) off in SC: ask again next connect
+        if probe["why"] != "EMPTY":
+            log("game action list: empty - is Game Telemetry (and Game Telemetry Actions) on in SC's Options > FOIP?")
+        probe["why"] = "EMPTY"
+        return
+    probe["done"] = True                         # once per bridge run is plenty
     try:
         import winsys
         path = os.path.join(winsys.data_dir(), ACTIONS_FILE)
@@ -855,6 +861,9 @@ def auth_metadata():
 
 
 AUTH_HELP = "copy it in Star Citizen: Options > FOIP > Game Telemetry Passphrase (click it), then paste it into the app's Settings"
+QUIET_S = 10        # 5.0 sends frames in menus too, so this long connected without one means the game sends nothing
+QUIET_HELP = ("connected, but the game sends no data - is telemetry turned on in the game? "
+              "Star Citizen: Options > FOIP > Game Telemetry on (and Game Telemetry Actions for key presses)")
 
 
 async def game_loop(address, args):
@@ -869,6 +878,7 @@ async def game_loop(address, args):
                 try:
                     await asyncio.wait_for(channel.channel_ready(), timeout=3)
                 except asyncio.TimeoutError:
+                    hub["quiet"] = False
                     await broadcast({"status": "no-game", "note": f"nothing on {address}"})
                     game_schema.update(said=None, exe=None)     # next game may be another channel or build
                     if not said_waiting:
@@ -885,21 +895,56 @@ async def game_loop(address, args):
                 stub = pb.stub(channel)
                 await probe_actions(stub, pb, md)
                 call = stub.TelemetryStream(pb.TelemetryStreamRequest(), metadata=md)
-                if not hub["auth"]:              # while the passphrase is refused, don't say this every retry
+                if not hub["auth"] and not hub["quiet"]:     # refused / silent: don't say this every retry
                     await broadcast({"status": "connected", "note": "waiting for frames (spawn in first)"})
                     log(f"connected to the game at {address}")
-                async for frame in call:
+                cut = {"done": False}
+
+                async def watch():          # 5.0 only: an empty stream means telemetry is off in SC
+                    await asyncio.sleep(QUIET_S)
                     if hub["auth"]:
-                        hub["auth"] = None
-                        log("passphrase accepted - telemetry is flowing")
-                    _count()
-                    d = MessageToDict(frame, preserving_proto_field_name=True)
-                    record(d)
-                    await broadcast({"status": "live", "t": time.time(), "frame": d})
+                        return
+                    if not hub["quiet"]:
+                        log(QUIET_HELP)
+                    hub["quiet"] = True
+                    await broadcast({"status": "connected", "note": "quiet"})
+                    cut["done"] = True
+                    call.cancel()           # reconnect, in case the stream only starts on a new call
+                quiet = asyncio.create_task(watch()) if hasattr(pb, "ListTriggerableActionsRequest") else None
+                try:
+                    async for frame in call:
+                        if quiet:
+                            quiet.cancel()
+                            quiet = None
+                        if hub["auth"]:
+                            hub["auth"] = None
+                            log("passphrase accepted - telemetry is flowing")
+                        if hub["quiet"]:
+                            hub["quiet"] = False
+                            log("telemetry is flowing")
+                            asyncio.create_task(probe_actions(stub, pb, md))     # the list was empty until now
+                        _count()
+                        d = MessageToDict(frame, preserving_proto_field_name=True)
+                        record(d)
+                        await broadcast({"status": "live", "t": time.time(), "frame": d})
+                except asyncio.CancelledError:
+                    me = asyncio.current_task()
+                    if not cut["done"] or (hasattr(me, "cancelling") and me.cancelling()):
+                        raise                       # STOP, not our own cut
+                    continue                # quiet: try a fresh call after the pause
+                finally:
+                    if quiet:
+                        quiet.cancel()
+                if cut["done"]:
+                    continue
                 log("the game ended the stream")
         except Exception as e:
             code = getattr(e, "code", lambda: None)()
             why = code.name if code is not None else type(e).__name__
+            if why == "CANCELLED" and hub["quiet"]:      # our own cut after QUIET_S: not an error
+                await asyncio.sleep(pause)
+                continue
+            hub["quiet"] = False
             if why == "UNAUTHENTICATED":         # 5.0: no or wrong 'authorization: Bearer <passphrase>'
                 state = "wrong" if config.get("passphrase") else "missing"
                 if hub["auth"] != state:
