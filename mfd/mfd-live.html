@@ -1374,6 +1374,11 @@ function qtPage(sid) {
 // The page: words invented (CSR log, advisories, charge %), timing and numbers real (G, speed, fuel, location, times).
 // NAVAC's estimate comes from the pilot's own earlier transits of the corridor, kept per window in localStorage.
 const JP_DONE_S = 12;                          // the page stays up this long after the exit
+// Gateway standby (before a transit): at a jump point (location RR_JP_*), NAV mode, flying, slower than JP_APP_MAX.
+// The game sends nothing about tuning or the open request, so the standby is calm and claims nothing about the aperture.
+const JP_APP_MAX = 600, JP_APP_OUT = 650;      // m/s: standby below 600, gone above 650 (no flicker around the line)
+const JP_APP_READY = 300;                      // below this: ready for alignment; 300-600: a soft NAVAC velocity advisory
+const JP_COOL_S = 60;                          // no standby this long after an exit (you've just arrived; turning round takes time)
 const JP_CASES = "navac.jp.cases";             // { "PYRO-STANTON": [{ dur, fuel, dir, t, failed }] }
 const JP_SEED = { "PYRO-STANTON": [            // the two recorded transits (2026-12-20, Constellation Mk V)
   { dur: 91.1, fuel: 4.09, dir: "STANTON>PYRO", t: 1797699186000, seed: true },
@@ -1401,7 +1406,10 @@ function trackJP() {                           // every frame, whichever page is
   const h = g("actor.state.location.hierarchy") || [], last = h.length ? h[h.length - 1] : {};
   const id = String(last.id || ""), sys = h.length ? h[0].display_name || "" : "", place = last.display_name || "";
   const p = jp.prev; jp.prev = { g: gm, spd };
-  jp.approach = seated && id.startsWith("RR_JP_");
+  const navMode = V("master_mode.mode") === "VEHICLE_MASTER_MODE_NAVIGATION", landed = !!V("flight.state.is_landed");
+  const cooling = jp.run && jp.run.exit && now - jp.run.exit < JP_COOL_S;
+  jp.approach = seated && id.startsWith("RR_JP_") && navMode && !landed && !cooling && spd < (jp.approach ? JP_APP_OUT : JP_APP_MAX);
+  jp.appSpd = spd;
   let r = jp.run;
   if (!seated) { if (r && !r.exit) jp.run = null; return; }           // logged out or left the seat mid-tunnel
   if (!r || r.exit) {
@@ -1453,7 +1461,8 @@ function jpPhase(now) {
   return jp.approach ? "APP" : "OFF";
 }
 const jpActive = now => !["OFF", "APP"].includes(jpPhase(now));        // takes over the QT page and pulls it up
-const jpShown = now => jpActive(now) || (jpPhase(now) === "APP" && qt.phase === "OFF");
+const jpStandby = now => jpPhase(now) === "APP" && ["OFF", "SPOOL", "READY"].includes(qt.phase);   // a real QT jump away wins
+const jpShown = now => jpActive(now) || jpStandby(now);
 function jpEq(now, ph, gm) {                   // the equaliser: climbs through the plateau, pegs at the threshold, then reads the shear
   const e = jp.eq, r = jp.run, n = e.lvl.length;
   if (now - e.t < .05) return; e.t = now;
@@ -1461,7 +1470,7 @@ function jpEq(now, ph, gm) {                   // the equaliser: climbs through 
   for (let b = 0; b < n; b++) {
     const ns = qtHash(b * 3.1 + Math.floor(now * 14) * .7);
     let v = 0;
-    if (ph === "APP") v = .06 + .06 * ns;
+    if (ph === "APP") v = .05 + .05 * ns + (jp.appSpd < JP_APP_READY ? .1 * (.5 + .5 * Math.sin(now * 1.1 + b * .45)) : 0);
     else if (ph === "CHG") v = Math.min(.9, (1 - Math.exp(-(now - r.t0) / 3.1)) * (.8 + .2 * qtHash(b + 1))) + .06 * ns;
     else if (pegged) v = 1;
     else if (ph === "TR") v = .1 + .85 * Math.min(1, gm / 45) * (.55 + .45 * Math.sin(b * .7 + now * 1.3) ** 2) + .12 * ns;
@@ -1479,6 +1488,8 @@ function jpPage(sid) {
   const cases = r ? r.cases : jpCases(key), mean = cases.length ? cases.reduce((s, c) => s + c.dur, 0) / cases.length : null;
   const mfuel = cases.length ? cases.reduce((s, c) => s + c.fuel, 0) / cases.length : null;
   const loc = hh.map(x => (x.display_name || "").toUpperCase()).slice(-2);
+  const app = ph === "APP", ready = app && spd < JP_APP_READY;          // standby: ready for alignment, or still fast
+  const breathe = .5 + .5 * Math.sin(now * (ready ? 1.1 : .7));          // the aperture "present", slowly breathing
   const hdr = `<div class="qhdr"><span>QT · JUMP POINT</span><span class="loc">${esc(loc.join(" › "))}</span></div>`;
   const MAP = { APP: ["app", "JUMP POINT"], CHG: ["chg", "APERTURE"], PEG: ["peg", "THRESHOLD"], TR: ["tr", "CORRIDOR TRANSIT"],
     BRK: ["brk", "BREAKOUT"], DONE: ["done", "TRANSIT COMPLETE"], FAIL: ["fail", "TRANSIT INCOMPLETE"] };
@@ -1498,17 +1509,23 @@ function jpPage(sid) {
     eq += `<div>${col}</div>`;
   }
   const eqh = `<div class="jeqh"><span>${ph === "TR" ? "FIELD SPECTRUM" : "CORRIDOR CHARGE"}</span><b style="color:${ph === "PEG" || ph === "TR" ? "var(--major)" : ph === "CHG" ? "var(--minor)" : "var(--fg)"}">${
-    ph === "TR" ? "OVERRANGE" : ph === "DONE" ? "—" : charge + "%"}</b></div>`;
+    ph === "TR" ? "OVERRANGE" : ph === "DONE" ? "—" : app ? "STANDBY" : charge + "%"}</b></div>`;
   // the tunnel: receding rings bent by the shear, a crossing manifold per real G burst, streaks, flashes
   const W = 454, H = 102, cx = W / 2, cy = H / 2, shear = ph === "TR" ? Math.min(1, gm / 40) : ph === "CHG" ? .15 : 0;
   const k = ph === "APP" ? .05 : ph === "CHG" ? .15 + (now - r.t0) * .12 : ph === "TR" || ph === "PEG" ? 1.1 : (ph === "BRK" || ph === "FAIL") ? Math.max(.1, 1.2 - (now - r.exit) * .3) : .04;
   let svg = "";
   if (ph !== "DONE") for (let i = 0; i < 14; i++) {
-    const pr = ((i / 14) + now * k * .35) % 1, rad = 4 + pr * pr * 300, a = (ph === "BRK" ? .35 : ph === "APP" ? .25 : .6) * (1 - pr);
+    const pr = ((i / 14) + now * k * .35) % 1, rad = 4 + pr * pr * 300;
+    const a = (ph === "BRK" ? .35 : app ? (ready ? .22 + .2 * breathe : .14 + .1 * breathe) : .6) * (1 - pr);
     const col = ph === "BRK" ? "#5dffa8" : ph === "CHG" || ph === "FAIL" ? "#ffbf3a" : "#63d6ff";
     const w = 1 + shear * .4 * Math.sin(now * 4 + i) * pr;
     svg += `<ellipse cx="${cx}" cy="${cy}" rx="${(rad * w).toFixed(1)}" ry="${(rad * .5 / w).toFixed(1)}" fill="none" stroke="${col}" stroke-opacity="${a.toFixed(2)}"
       transform="rotate(${(shear * 6 * Math.sin(now * 3 + i)).toFixed(1)} ${cx} ${cy})"/>`;
+  }
+  if (app) for (let j = 0; j < 3; j++) {           // the aperture: a faint core, slowly breathing
+    const rr = (10 + j * 9) * (1 + .12 * breathe);
+    svg += `<ellipse cx="${cx}" cy="${cy}" rx="${rr.toFixed(1)}" ry="${(rr * .5).toFixed(1)}" fill="none" stroke="#63d6ff"
+      stroke-opacity="${((ready ? .5 : .28) * (1 - j * .3) * (.6 + .4 * breathe)).toFixed(2)}"/>`;
   }
   if (r && ph === "TR") for (const m of r.bursts) {
     const age = now - m.t; if (age < 0 || age > 1.6) continue;
@@ -1556,7 +1573,7 @@ function jpPage(sid) {
   if ((ph === "DONE" || ph === "BRK" || ph === "FAIL") && now - r.exit > 2) na = r.failed ? `TRANSIT INCOMPLETE · FUEL LOSS ${r.fuelUsed.toFixed(1)}% · CASE LOGGED`
     : `TRANSIT LOGGED · CASE ${cases.length + 1}` + (mean != null ? ` · ${(mean / r.dur * 100).toFixed(0)}% OF ROUTE MEAN` : " · BASELINE");
   else if (ph === "TR" && nv) { na = nv.txt; nac = nv.lvl === 2 ? "#ffd27a" : nv.lvl === 1 ? "#c9e7a0" : nv.lvl === 3 ? "#d8f6ff" : nac; }
-  else if (ph === "TR") na = "PATH STABLE"; else if (ph === "CHG" || ph === "PEG") na = "ENTRY PROFILE · NOMINAL"; else if (ph === "APP") na = "CORRIDOR PROFILE LOADED";
+  else if (ph === "TR") na = "PATH STABLE"; else if (ph === "CHG" || ph === "PEG") na = "ENTRY PROFILE · NOMINAL"; else if (app) { na = ready ? "CORRIDOR PROFILE LOADED · ALIGN FOR ENTRY" : "VELOCITY HIGH · REDUCE FOR ALIGNMENT"; nac = ready ? nac : "#c9e7a0"; }
   const used = r ? (r.exit ? r.fuelUsed : r.fuel0 - qf) : 0;
   const ns = r && !r.exit && r.peg ? `DRIVE DRAW ${used.toFixed(2)}%` + (mfuel != null ? ` · ROUTE MEAN ${mfuel.toFixed(2)}%` : "") + ` · ENTRY ${r.spd.toFixed(1)} M/S`
     : r && r.exit ? `DRIVE DRAW ${r.fuelUsed.toFixed(2)}% · EXIT ${Math.round(r.exitSpd)} M/S · ${now - r.exit > 6 ? "DATASET QUEUED" : "ANALYSING"}` : "";
@@ -1568,9 +1585,10 @@ function jpPage(sid) {
   const ch = ph === "TR" ? `FIELD COH ${(Math.max(.05, .9 - gm / 60) + .05 * hn(1)).toFixed(4)}  METRIC ${hx(2)}:${hx(3)}\nREF FRAME ${hn(4) < .5 ? "LOST" : "SEARCH"}  τ ${(hn(5) * 9).toFixed(2)}`
     : ph === "CHG" || ph === "PEG" ? `FIELD ${charge}%  EMITTER ${String(Math.min(12, 1 + Math.floor(charge / 8.5))).padStart(2)}/12\nAPERTURE Δ ${(1 - charge / 100 + .02 * hn(1)).toFixed(3)}`
     : r ? `STARS ${Math.min(40, Math.floor((now - r.exit) * 12))}/40  CLOCK Δ ${(Math.max(0, 2 - (now - r.exit)) * .4).toFixed(2)} S\nFRAME ${now - r.exit > 2 ? "OK" : "…"}`
-    : `PROFILE ${from}-${to}  SPEED ${Math.round(spd)}\nCHARGE STANDBY`;
-  const lines = r ? r.csr.filter(l => l.t <= now).slice(-6) : [{ t: 0, txt: "GATEWAY · " + (hh.length ? (hh[hh.length - 1].display_name || "").toUpperCase() : "—") },
-    { t: 0, txt: "CORRIDOR PROFILE · " + from + "–" + to }, { t: 0, txt: "CORRIDOR CHARGE · STANDBY" }];
+    : `PROFILE ${from}-${to}  APPROACH ${Math.round(spd)} M/S\nAPERTURE MONITOR · ACTIVE`;
+  const lines = r ? r.csr.filter(l => l.t <= now).slice(-6) : [{ t: 0, txt: "GATEWAY LOCK · " + (hh.length ? (hh[hh.length - 1].display_name || "").toUpperCase() : "—") },
+    { t: 0, txt: "CORRIDOR PROFILE · " + from + "–" + to }, { t: 0, txt: "APERTURE STATE · MONITORING" },
+    { t: 0, txt: ready ? "ALIGN FOR ENTRY" : "APPROACH VELOCITY · " + Math.round(spd) + " M/S" }];
   const glitch = (s, kk) => s.replace(/[A-Z0-9]/g, (c, i) => qtHash(i * 3.3 + Math.floor(now * 9)) < kk ? "▓░▒/#"[Math.floor(qtHash(i + now) * 5)] : c);
   const rows = lines.map((l, j) => {
     const lastL = j === lines.length - 1, nchar = Math.floor((now - l.t) * 45), typing = nchar < l.txt.length;
@@ -1589,7 +1607,7 @@ function jpPage(sid) {
   const bx = (l, v, c) => `<div>${l}<b${c ? ` style="color:${c}"` : ""}>${esc(v)}</b></div>`;
   const boxes = ph === "TR" || ph === "PEG" || ph === "CHG" ? bx("IN CORRIDOR", qtT(now - r.t0)) + bx("G METER", gm.toFixed(0), gm > 30 ? "var(--minor)" : "") + bx("QT FUEL USED", used.toFixed(1) + "%")
     : r ? bx(r.failed ? "IN CORRIDOR" : "TRANSIT", r.dur.toFixed(1) + " s") + bx("SPEED", String(Math.round(spd))) + bx(r.failed ? "FUEL LOST" : "QT FUEL USED", r.fuelUsed.toFixed(1) + "%", r.failed ? "var(--minor)" : "var(--ok)")
-    : bx("SPEED", String(Math.round(spd))) + bx("G METER", gm.toFixed(1)) + bx("QT FUEL", qf.toFixed(1) + "%");
+    : bx("SPEED", String(Math.round(spd)), app ? (ready ? "var(--ok)" : "#c9e7a0") : "") + bx("G METER", gm.toFixed(1)) + bx("QT FUEL", qf.toFixed(1) + "%");
   return `<div class="qt">${hdr}${ban}${eqh}<div class="jeq">${eq}</div>${fly}${nav}${log}<div class="qbox jbox">${boxes}</div></div>`;
 }
 
@@ -1601,10 +1619,16 @@ function updateNav(dens) {
   const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
   const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState()) || qt.phase === "DROP" || qt.phase === "COOL";
   const aiming = nav && (+V("quantum_travel.calibration_ratio") || 0) > 0;   // target picked and calibrating: about to jump
-  const navReady = (nav && thin) || inQuantum || aiming || jpActive(performance.now() / 1000);
+  const tNow = performance.now() / 1000, jpOn = jpActive(tNow), jpSb = jpStandby(tNow);
+  const navReady = (nav && thin) || inQuantum || aiming || jpOn || jpSb;
+  // a transit starting, or the gateway standby starting, is a new event: it switches even after a manual pick of FLT
+  const jpStart = jpOn && !st.jpWas, sbStart = jpSb && !st.sbWas;
+  st.jpWas = jpOn; st.sbWas = jpSb;
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
-    if (navReady && w.page === "FLT" && !st.navWas && w.qtAuto) { w.page = "NAV"; w.navAuto = true; }
+    if (w.qtAuto && ((navReady && w.page === "FLT" && !st.navWas) || (sbStart && w.page === "FLT") || (jpStart && w.page !== "NAV"))) {
+      w.page = "NAV"; w.navAuto = true;
+    }
     if (!navReady && w.navAuto && w.page === "NAV") { w.page = "FLT"; w.navAuto = false; }
   }
   st.navWas = navReady;
