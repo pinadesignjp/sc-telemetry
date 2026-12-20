@@ -460,15 +460,15 @@ function onAck(m) {
 }
 
 // ===== pages =====
-const st = { armed: null, bioAuto: true, footWas: false, flt: { pin: null, auto: null }, radar: { echo: false, prev: null, since: 0 } };
+const st = { armed: null, footWas: false, flt: { auto: null }, radar: { echo: false, prev: null, since: 0 } };   // per-screen settings: sv
 const pw = k => !!V("power." + k);
 const flag = (label, on, action, sub) => ({ label, sub: () => sub ? sub() : (on() ? "ON" : "OFF"), lit: on, action });
 
 // FLT mode buttons: pinned mode = filled, auto-chosen mode = outlined with "auto"
 const modeBtn = m => ({ label: m,
-  sub: () => (st.flt.pin === m ? "PINNED" : !st.flt.pin && st.flt.auto === m ? "auto" : ""),
-  lit: () => !st.flt.pin && st.flt.auto === m, selFn: () => st.flt.pin === m,
-  fn: () => (st.flt.pin = st.flt.pin === m ? null : m) });
+  sub: sid => (sv[sid].fltPin === m ? "PINNED" : !sv[sid].fltPin && st.flt.auto === m ? "auto" : ""),
+  lit: sid => !sv[sid].fltPin && st.flt.auto === m, selFn: sid => sv[sid].fltPin === m,
+  fn: sid => setScreen(sid, "fltPin", sv[sid].fltPin === m ? null : m) });
 
 const OSB = {
   PWR: {
@@ -504,19 +504,19 @@ const OSB = {
     18: { label: "RANGE", sub: () => TERR_RANGES[tr.range] + " m",
           fn: () => { tr.range = (tr.range + 1) % TERR_RANGES.length; store.set("terrain.range", tr.range); } },
     17: { label: "CLEAR", sub: () => "trail", fn: () => { tr.pts = []; tr.edges = []; tr.lastG = null; } },
-    16: { label: "AUTO", sub: () => (tr.auto ? "POP-UP ON" : "OFF"), lit: () => tr.auto,
-          fn: () => { tr.auto = !tr.auto; store.set("terrain.auto", tr.auto); } },
+    16: { label: "AUTO", sub: sid => (sv[sid].gndAuto ? "POP-UP ON" : "OFF"), lit: sid => sv[sid].gndAuto,
+          fn: sid => setScreen(sid, "gndAuto", !sv[sid].gndAuto) },
     10: { label: "BACK", sub: sid => (sv[sid].gndJumped ? "to " + sv[sid].gndPrev : ""),
           fn: sid => { const w = sv[sid]; w.page = w.gndJumped ? w.gndPrev : w.home; w.gndJumped = false; w.gndDismissed = true; } },
   },
   BIO: {
-    15: { label: "AUTO", sub: () => (st.bioAuto ? "ON FOOT → BIO" : "OFF"), lit: () => st.bioAuto,
-          fn: () => { st.bioAuto = !st.bioAuto; } },
+    15: { label: "AUTO", sub: sid => (sv[sid].bioAuto ? "ON FOOT → BIO" : "OFF"), lit: sid => sv[sid].bioAuto,
+          fn: sid => setScreen(sid, "bioAuto", !sv[sid].bioAuto) },
   },
   FLT: {
     9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),   // ESP moved to IFCS only
     16: flag("CRUISE", () => !!(avail("ifcs_cruise_mode") || {}).e, "v_ifcs_throttle_swap_mode"),
-    15: { label: "AUTO", sub: () => (st.flt.pin ? "" : "ON"), lit: () => !st.flt.pin, fn: () => (st.flt.pin = null) },
+    15: { label: "AUTO", sub: sid => (sv[sid].fltPin ? "" : "ON"), lit: sid => !sv[sid].fltPin, fn: sid => setScreen(sid, "fltPin", null) },
     14: modeBtn("LAND"), 13: modeBtn("ATMO"), 12: modeBtn("SPACE"),
     11: { label: "CALLOUT",
           sub: () => (hubVoice() ? (hubSt.callout.muted ? "MUTED" : "ON") : co.blocked ? "NO AUDIO" : co.muted ? "MUTED" : "ON"),
@@ -550,7 +550,10 @@ const OSB = {
     8: flag("G-COMP", () => !!(avail("ifcs_gravity_compensation") || {}).e, "v_ifcs_gravity_compensation_toggle"),
     9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),
   },
-  NAV: {},
+  NAV: {
+    15: { label: "AUTO", sub: sid => (sv[sid].qtAuto ? "FLT → QT" : "OFF"), lit: sid => sv[sid].qtAuto,
+          fn: sid => setScreen(sid, "qtAuto", !sv[sid].qtAuto) },
+  },
 };
 
 const annCls = s => {
@@ -699,8 +702,8 @@ const BODY = {
       rows.map(([t, k]) => { const a = avail(k) || { e: false, a: false };
         return `<div><span>${t}</span><i class="${a.e ? "y" : ""}">${a.e ? "ON" : "off"}</i><i class="${a.a ? "y" : ""}">${a.a ? "ON" : "off"}</i></div>`; }).join("")}</div>`;
   },
-  FLT() {
-    return BODY[st.flt.pin || st.flt.auto || "ATMO"]();     // the bottom-row buttons show which mode and whether it's pinned
+  FLT(sid) {
+    return BODY[sv[sid].fltPin || st.flt.auto || "ATMO"](sid);   // the bottom-row buttons show which mode and whether it's pinned
   },
   ATMO() {
     const I = k => V("flight.instruments." + k);
@@ -768,6 +771,16 @@ const turn = { hist: [], rate: 0, valid: false };
 // ship class) is only needed with the gear up - see trackCallouts.
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
                 set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+// Per-screen settings (each MFD on its own: several WinWing / MOZA units, a spare monitor next to the main MFD):
+// automatic jumps to QT / GND / BIO and the FLT view pin. Kept in this window's browser profile, per window and screen.
+const SCREEN_KEY = sid => `screen.${q.get("window") || "-"}.${sid}.`;
+for (const s of SCREENS) Object.assign(sv[s.id], {
+  qtAuto: store.get(SCREEN_KEY(s.id) + "qtAuto", true),
+  gndAuto: store.get(SCREEN_KEY(s.id) + "gndAuto", store.get("terrain.auto", true)),   // was one switch per window
+  bioAuto: store.get(SCREEN_KEY(s.id) + "bioAuto", true),
+  fltPin: store.get(SCREEN_KEY(s.id) + "fltPin", null),
+});
+function setScreen(sid, key, value) { sv[sid][key] = value; store.set(SCREEN_KEY(sid) + key, value); }
 const co = { muted: store.get("callouts.muted", false), off: store.get("callouts.offsets", {}), done: new Set(),
              last: null, lastT: 0, playing: null, blocked: false, said: null, saidT: 0,
              sinkNow: false, gearNow: false, cgSince: 0, cgLast: 0, srLast: 0 };
@@ -1030,7 +1043,9 @@ function trackTerrain() {
 }
 function updateTerrPage() {
   const now = performance.now(), v = g("vehicle.state");
-  const inLand = !!v && (st.flt.pin || st.flt.auto) === "LAND";
+  // LAND: a flight screen pinned to LAND, or the automatic mode says LAND and not every flight screen is pinned away
+  const pins = screensWith("FLT").map(x => sv[x.id].fltPin);
+  const inLand = !!v && (pins.includes("LAND") || (st.flt.auto === "LAND" && !(pins.length && pins.every(Boolean))));
   const landed = !!V("flight.state.is_landed");
   const active = inLand && !landed;
   const fresh = active && !tr.inLandWas;                    // a new approach: the pop-up may come up again
@@ -1040,7 +1055,7 @@ function updateTerrPage() {
   for (const s of screensWith("GND")) {                    // every screen whose set has GND
     const w = sv[s.id];
     if (fresh) w.gndDismissed = false;
-    if (active && tr.auto && !w.gndDismissed && !w.gndJumped && w.page !== "GND" && w.page !== "BIO") {
+    if (active && w.gndAuto && !w.gndDismissed && !w.gndJumped && w.page !== "GND" && w.page !== "BIO") {
       w.gndPrev = w.page; w.page = "GND"; w.gndJumped = true;
     }
     if (w.gndJumped && !active && now - tr.offSince > TERR_BACK_MS) {
@@ -1056,7 +1071,7 @@ function updateBioPage() {
   const onFoot = !!loc && !loc.endsWith("SEATED");
   for (const s of screensWith("BIO")) {                    // every screen whose set has BIO
     const w = sv[s.id];
-    if (onFoot && !st.footWas && st.bioAuto && w.page !== "BIO") { w.bioPrev = w.page; w.page = "BIO"; w.bioJumped = true; }
+    if (onFoot && !st.footWas && w.bioAuto && w.page !== "BIO") { w.bioPrev = w.page; w.page = "BIO"; w.bioJumped = true; }
     if (!onFoot && st.footWas && w.bioJumped && w.page === "BIO") w.page = w.bioPrev;
     if (!onFoot) w.bioJumped = false;
   }
@@ -1589,7 +1604,7 @@ function updateNav(dens) {
   const navReady = (nav && thin) || inQuantum || aiming || jpActive(performance.now() / 1000);
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
-    if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
+    if (navReady && w.page === "FLT" && !st.navWas && w.qtAuto) { w.page = "NAV"; w.navAuto = true; }
     if (!navReady && w.navAuto && w.page === "NAV") { w.page = "FLT"; w.navAuto = false; }
   }
   st.navWas = navReady;
@@ -1674,6 +1689,7 @@ for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
 // product IDs) and, when two units share an id, sits in its "pad" slot. A taught unit has a "map" (button index per
 // OSB). Previous button states are kept per pad slot, not per id: two identical units share an id.
 const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
+const pressAt = {}, TAP_MS = 2000;   // adjust mode: when each button's press started, per pad slot
 // Direct MFD buttons (app setting): the bridge reads the units itself and sends their buttons, because the browser
 // shows at most 32 buttons per unit (WinWing MFDs have 50). Same ids and button numbers as the browser's; slots
 // from 100. A direct unit replaces the browser's copy of the same vendor / product, so nothing reacts twice.
@@ -1695,9 +1711,21 @@ function pollPads() {
   for (const s of SCREENS) held[s.id].clear();
   if (!COUGARS && !ADJUST) return;
   for (const p of pads()) {
-    const was = prev[p.index] || [], now = p.buttons.map(b => b.pressed);
+    const seen = p.index in prev, was = prev[p.index] || [], now = p.buttons.map(b => b.pressed);
     prev[p.index] = now;
-    if (ADJUST) { now.forEach((d, i) => d && !was[i] && adjustPad(p, i)); continue; }
+    // Adjust links and teaches on a short press: down and up again within TAP_MS, with the press seen starting.
+    // A switch that is on when a unit shows up, or flipped while Adjust runs, never claims a screen (#4).
+    // Units the browser only shows after a press count from that moment (that press is the user's);
+    // units read directly are visible all along, so what they hold at first sight is ignored.
+    if (ADJUST) {
+      const down = pressAt[p.index] || (pressAt[p.index] = {}), t = performance.now();
+      if (!seen && !p.direct) now.forEach((d, i) => { if (d) down[i] = t; });
+      if (seen) now.forEach((d, i) => {
+        if (d && !was[i]) down[i] = t;
+        else if (!d && was[i]) { const t0 = down[i]; delete down[i]; if (t0 != null && t - t0 < TAP_MS) adjustPad(p, i); }
+      });
+      continue;
+    }
     for (const s of SCREENS) {
       if (!padMatches(s, p)) continue;
       for (let k = 1; k <= 20; k++) {
@@ -1738,7 +1766,7 @@ function adjustPad(p, bi) {
     return;
   }
   if (owner && owner !== target) { freeUnit(owner); adjNote(`unit moved from ${owner.id} to ${target.id}`); }
-  else adjNote(`${target.id}: ${shortDev(p.id)} claimed`);
+  else adjNote(`${target.id}: ${shortDev(p.id)} claimed (wrong unit? Delete frees it)`);
   target.device = p.id;
   target.pad = pads().filter(o => o.id === p.id).length > 1 ? p.index : null;   // identical units: remember the slot
   target.map = null;
@@ -1775,17 +1803,20 @@ function onOpReply(m) {
 }
 function fitNote(what) {
   const n = SCREENS.filter(x => x.auto).length;
-  adjNote(n ? what : what + " - no fitted screens (F fits this one, Shift+F all)", !n);
+  adjNote(n ? what : what + " - the screens are placed by hand (F fits them again)", !n);
 }
 function fitCycle(key, list) {
   FIT[key] = list[(list.indexOf(FIT[key]) + 1) % list.length];
   adj.dirty = true;
   fitNote(`fitted screens: ${FIT.v} · ${FIT.h}`);
 }
+// A window is either all fitted or all placed by hand: moving one screen by hand freezes every fitted screen where
+// it is now (otherwise the rest re-fit around the gap, e.g. a lone screen growing to the full width). F fits them all.
+function handPlaced() { for (const x of SCREENS) x.auto = false; adj.dirty = true; }
 function snapEdge(list, edge) {      // flush against a display edge; the other axis stays where it is
   const dpr = devicePixelRatio || 1, W = innerWidth * dpr, H = innerHeight * dpr;
+  handPlaced();
   for (const x of list) {
-    x.auto = false;
     if (edge === "left") x.x = 0; else if (edge === "right") x.x = Math.round(W - x.size);
     else if (edge === "top") x.y = 0; else x.y = Math.round(H - x.size);
   }
@@ -1802,7 +1833,7 @@ function lineUp(s) {                 // every screen: the selected one's size an
 addEventListener("keydown", e => {
   if (!ADJUST) return;
   const s = SCREENS[adj.sel], k = e.key, step = e.shiftKey ? 10 : 1;
-  const fix = () => { s.auto = false; adj.dirty = true; };   // moved by hand: no longer fitted
+  const fix = handPlaced;                                     // moved by hand: none of them fitted any more
   const arrow = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" }[k];
   if (arrow && (e.ctrlKey || e.metaKey)) snapEdge(e.shiftKey ? SCREENS : [s], arrow);   // Ctrl(+Shift)+arrow: to that edge
   else if (k === "v" || k === "V") fitCycle("v", FIT_V);
@@ -1821,9 +1852,10 @@ addEventListener("keydown", e => {
   else if (k === "]" || k === "}") bezelEdit(s, "spread", k === "}" ? 0.02 : 0.005);
   else if (k === "," || k === "<") bezelEdit(s, "inset", k === "<" ? -0.01 : -0.002);
   else if (k === "." || k === ">") bezelEdit(s, "inset", k === ">" ? 0.01 : 0.002);
-  else if (k === "f" || k === "F") {                          // F: this screen fitted again · Shift+F: every screen
-    for (const x of e.shiftKey ? SCREENS : [s]) x.auto = true;
+  else if (k === "f" || k === "F") {                          // F (or Shift+F): every screen fitted again
+    for (const x of SCREENS) x.auto = true;
     adj.dirty = true;
+    adjNote(`fitted: ${FIT.v} · ${FIT.h}`);
   }
   else if (k === "b" || k === "B") { s.bezel = null; adj.dirty = true; }
   else if (k === "Delete" || k === "Backspace") { freeUnit(s); adj.learn = null; adj.dirty = true; adjNote(`${s.id}: unit freed`); }
@@ -1847,7 +1879,7 @@ addEventListener("pointermove", e => {
   const d = adj.drag;
   if (!d) return;
   const dpr = devicePixelRatio || 1;
-  d.s.auto = false; adj.dirty = true;
+  handPlaced();
   d.s.x = Math.round(d.x + (e.clientX - d.cx) * dpr); d.s.y = Math.round(d.y + (e.clientY - d.cy) * dpr);
   place();
 });
@@ -1855,7 +1887,7 @@ addEventListener("pointerup", () => (adj.drag = null));
 addEventListener("wheel", e => {
   if (!ADJUST) return;
   const s = SCREENS[adj.sel];
-  s.auto = false; adj.dirty = true;
+  handPlaced();
   s.size = Math.max(50, s.size + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 1 : 10));
   place();
 }, { passive: true });
@@ -1879,7 +1911,7 @@ function drawAdjust(sid) {
   else mid = "";
   const keys = sel && !L ? `<div class="keys">drag or arrows: move (Shift ×10) · + − or wheel: size<br>
     Ctrl+arrows: snap to edge (+Shift: all) · A: line up<br>
-    F: fit (Shift+F: all) · fitted: V up/down · H across<br>
+    F: fit all · fitted: V up/down · H across<br>
     PgUp/PgDn: fitted size · [ ]: OSB spread · , .: OSB inset<br>
     B: Cougar spacing · Tab: next · Delete: free unit · T: teach<br>Enter: save · Esc: leave without saving</div>` : "";
   const fresh = adj.note && performance.now() - adj.noteT < 5000;
