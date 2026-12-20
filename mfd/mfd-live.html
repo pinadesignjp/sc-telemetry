@@ -1389,7 +1389,7 @@ function trackJP() {                           // every frame, whichever page is
   }
   if (!r.peg && gm < 150) {
     r.peg = now; r.nextNoise = now + 3;
-    jpLog(r, now, "FIELD PEGGED · INSERTION", "red", { em: "!!" }); jpLog(r, now + .4, "MANIFOLD BOUNDARY CROSSED", "red", { em: "!!" });
+    jpLog(r, now, "FIELD AT LIMIT · CORRIDOR ENTRY", "red", { em: "!!" }); jpLog(r, now + .4, "MANIFOLD BOUNDARY CROSSED", "red", { em: "!!" });
   }
   if (!r.flip && sys && sys !== r.sys0) { r.flip = now; r.sys1 = sys; r.nav.push({ t: now, txt: "FRAME HANDOFF · " + sys.replace(/ System$/i, "").toUpperCase(), lvl: 3 }); }
   if (Math.abs(spd - r.spd) > 0.5) {         // breakout
@@ -1427,7 +1427,7 @@ function jpPhase(now) {
 }
 const jpActive = now => !["OFF", "APP"].includes(jpPhase(now));        // takes over the QT page and pulls it up
 const jpShown = now => jpActive(now) || (jpPhase(now) === "APP" && qt.phase === "OFF");
-function jpEq(now, ph, gm) {                   // the equaliser: climbs through the plateau, pegs at insertion, then reads the shear
+function jpEq(now, ph, gm) {                   // the equaliser: climbs through the plateau, pegs at the threshold, then reads the shear
   const e = jp.eq, r = jp.run, n = e.lvl.length;
   if (now - e.t < .05) return; e.t = now;
   const pegged = ph === "PEG" || ((ph === "BRK" || ph === "FAIL") && now - r.exit < .8);
@@ -1453,7 +1453,7 @@ function jpPage(sid) {
   const mfuel = cases.length ? cases.reduce((s, c) => s + c.fuel, 0) / cases.length : null;
   const loc = hh.map(x => (x.display_name || "").toUpperCase()).slice(-2);
   const hdr = `<div class="qhdr"><span>QT · JUMP POINT</span><span class="loc">${esc(loc.join(" › "))}</span></div>`;
-  const MAP = { APP: ["app", "JUMP POINT"], CHG: ["chg", "APERTURE"], PEG: ["peg", "INSERTION"], TR: ["tr", "CORRIDOR TRANSIT"],
+  const MAP = { APP: ["app", "JUMP POINT"], CHG: ["chg", "APERTURE"], PEG: ["peg", "THRESHOLD"], TR: ["tr", "CORRIDOR TRANSIT"],
     BRK: ["brk", "BREAKOUT"], DONE: ["done", "TRANSIT COMPLETE"], FAIL: ["fail", "TRANSIT INCOMPLETE"] };
   const ban = `<div class="jban ${MAP[ph][0]}" style="${ph === "CHG" && Math.floor(now * 6) % 4 === 0 ? "opacity:.55" : ""}">${MAP[ph][1]}</div>`;
   jpEq(now, ph, gm);
@@ -1504,7 +1504,7 @@ function jpPage(sid) {
   let fl, fn, fi, fc = "var(--fg)", sm = false;
   if (ph === "APP") { fl = "STANDING BY"; fn = from + " ▸ " + to; sm = true; fc = "var(--dim)";
     fi = mean != null ? `NAVAC · ${cases.length} PRIOR CASE${cases.length > 1 ? "S" : ""} · MEAN ${mean.toFixed(1)} S` : "NAVAC · NO PRIOR CASES"; }
-  else if (ph === "CHG") { fl = "APERTURE CHARGE"; fn = charge + "%"; fi = "HOLD FOR INSERTION"; fc = "var(--minor)"; }
+  else if (ph === "CHG") { fl = "APERTURE CHARGE"; fn = charge + "%"; fi = "HOLD FOR ENTRY"; fc = "var(--minor)"; }
   else if (ph === "PEG" || ph === "TR") {
     const el = now - r.t0;
     if (mean != null) { const rem = mean - el, over = rem < 0;
@@ -1529,7 +1529,7 @@ function jpPage(sid) {
   if ((ph === "DONE" || ph === "BRK" || ph === "FAIL") && now - r.exit > 2) na = r.failed ? `TRANSIT INCOMPLETE · FUEL LOSS ${r.fuelUsed.toFixed(1)}% · CASE LOGGED`
     : `TRANSIT LOGGED · CASE ${cases.length + 1}` + (mean != null ? ` · ${(mean / r.dur * 100).toFixed(0)}% OF ROUTE MEAN` : " · BASELINE");
   else if (ph === "TR" && nv) { na = nv.txt; nac = nv.lvl === 2 ? "#ffd27a" : nv.lvl === 1 ? "#c9e7a0" : nv.lvl === 3 ? "#d8f6ff" : nac; }
-  else if (ph === "TR") na = "PATH STABLE"; else if (ph === "CHG" || ph === "PEG") na = "INSERTION PROFILE · NOMINAL"; else if (ph === "APP") na = "CORRIDOR PROFILE LOADED";
+  else if (ph === "TR") na = "PATH STABLE"; else if (ph === "CHG" || ph === "PEG") na = "ENTRY PROFILE · NOMINAL"; else if (ph === "APP") na = "CORRIDOR PROFILE LOADED";
   const used = r ? (r.exit ? r.fuelUsed : r.fuel0 - qf) : 0;
   const ns = r && !r.exit && r.peg ? `DRIVE DRAW ${used.toFixed(2)}%` + (mfuel != null ? ` · ROUTE MEAN ${mfuel.toFixed(2)}%` : "") + ` · ENTRY ${r.spd.toFixed(1)} M/S`
     : r && r.exit ? `DRIVE DRAW ${r.fuelUsed.toFixed(2)}% · EXIT ${Math.round(r.exitSpd)} M/S · ${now - r.exit > 6 ? "DATASET QUEUED" : "ANALYSING"}` : "";
@@ -1554,7 +1554,7 @@ function jpPage(sid) {
     const cur = lastL && !l.commit && (typing || Math.floor(now * 2.5) % 2 === 0) ? '<i class="cur"></i>' : "";
     return `<div class="l ${cls}"><span>${esc(txt)}${cur}</span>${em}</div>`;
   });
-  const sq = ph === "TR" ? "DEAD RECKONING" : ph === "CHG" || ph === "PEG" ? "INSERTION" : r ? "RE-SYNC" : "STANDBY";
+  const sq = ph === "TR" ? "DEAD RECKONING" : ph === "CHG" || ph === "PEG" ? "ENTRY" : r ? "RE-SYNC" : "STANDBY";
   const foot = { APP: "CORRIDOR PROFILE LOADED", CHG: "TELEMETRY ACTIVE", PEG: "TELEMETRY ACTIVE", TR: "ANALYSIS ACTIVE",
     BRK: "ANALYSIS ACTIVE", FAIL: "DEVIATION RECORDED", DONE: r && now - r.exit > 6 ? "DATASET QUEUED" : "ANALYSIS ACTIVE" }[ph];
   const log = `<div class="qlog jlog"><div class="t"><span>CSR NAVIGATION SYSTEMS</span><span>${sq}</span></div><pre>${esc(ch.split("\n")[0])}</pre>
