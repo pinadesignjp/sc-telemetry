@@ -75,7 +75,7 @@ except ImportError:                                       # older websockets: we
     from websockets import serve
     SERVES_PAGES = False
 
-VERSION = "0.8.1-test.1"
+VERSION = "0.8.1-test.2"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -349,7 +349,7 @@ async def hub_op(ws, msg):
     screens from the page's adjust mode."""
     op, var = msg.get("op"), msg.get("var")
     if op == "layout.save":
-        err = save_layout_window(msg.get("window"), msg.get("screens"))
+        err = save_layout_window(msg.get("window"), msg.get("screens"), msg.get("fit"))
         reply = {"op": "error", "id": msg.get("id"), "err": err} if err else {"op": "ack", "id": msg.get("id"), "ok": True}
     elif var != "hub.callout.muted" or op not in ("set", "toggle"):
         reply = {"op": "error", "id": msg.get("id"), "err": "unknown_var" if op in ("set", "toggle") else "unknown_op"}
@@ -577,15 +577,33 @@ def update_layout(change):
     return None
 
 
-def save_layout_window(wid, screens):
-    """Replace one window's screens in the layout file (other windows and the window's other fields stay).
-    Returns an error text, or None."""
+FIT_V, FIT_H = ("middle", "bottom", "top"), ("spread", "together", "left", "right")
+FIT_DEFAULT = {"v": "middle", "h": "spread", "scale": 1.0}
+
+
+def clean_fit(f):
+    """Where a window's fitted screens sit (adjust mode V / H / PgUp / PgDn). None = leave the window's as it is."""
+    if f is None:
+        return None
+    if not isinstance(f, dict) or f.get("v", "middle") not in FIT_V or f.get("h", "spread") not in FIT_H:
+        raise ValueError("fit: unknown value")
+    try:
+        scale = round(_num(f.get("scale", 1.0), 0.2, 1.0), 3)
+    except ValueError:
+        raise ValueError("fit: scale out of range")
+    return {"v": f.get("v", "middle"), "h": f.get("h", "spread"), "scale": scale}
+
+
+def save_layout_window(wid, screens, fit=None):
+    """Replace one window's screens (and where its fitted screens sit, when given) in the layout file. Other
+    windows and the window's other fields stay. Returns an error text, or None."""
     if not isinstance(wid, str) or not 0 < len(wid) <= 40:
         return "window id missing"
     if not isinstance(screens, list) or not 0 < len(screens) <= 8:
         return "screens missing"
     try:
         clean = [clean_screen(x) for x in screens]
+        fit = clean_fit(fit)
     except ValueError as e:
         return str(e)
     if len({x["id"] for x in clean}) != len(clean):
@@ -597,6 +615,10 @@ def save_layout_window(wid, screens):
             win = {"id": wid}
             layout["windows"].append(win)
         win["screens"] = clean
+        if fit == FIT_DEFAULT:
+            win.pop("fit", None)
+        elif fit is not None:
+            win["fit"] = fit
     err = update_layout(change)
     if not err:
         log(f"cockpit layout: saved window {wid} ({len(clean)} screen(s))")
