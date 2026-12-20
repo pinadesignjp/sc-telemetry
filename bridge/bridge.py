@@ -39,6 +39,8 @@ Options:
                                  Passphrase). Or set SC_TELEMETRY_PASSPHRASE. Never logged or recorded.
     --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
                                  By default only native programs and file:// pages may connect.
+    --direct-buttons             read the MFD units here and send their buttons to the pages (hidpads.py), for
+                                 units with more than the browser's 32 buttons (WinWing MFDs)
 Stop with Ctrl+C.
 
 The SC Telemetry app (app.py) runs this same bridge inside its window: it calls
@@ -56,6 +58,7 @@ import time
 import audio
 import callouts
 import deck
+import hidpads
 import keys
 import schema
 import sounds
@@ -100,6 +103,8 @@ origins = {}                       # ws -> its Origin header, logged once we kno
 ALLOWED_ORIGINS = {None, "null"}
 allowed_origins = set(ALLOWED_ORIGINS)
 refused_logged = {}                # origin -> time last logged, so a page retrying can't flood the log
+# --direct-buttons: the bridge reads the MFD units (hidpads.py) and sends their buttons to the pages
+direct = {"pads": None, "loop": None, "queued": False}
 def _mfd_dir():
     """The MFD pages and the default callout sounds. From source: the repo's mfd folder next to this one.
     In the release (a one-file exe that unpacks itself to a temporary folder): the mfd folder the release zip
@@ -291,6 +296,34 @@ async def timer_loop():
 async def push_hub():
     """Send pages the hub section right away (a press changed something), even with no frames coming in."""
     data = json.dumps({"hub": hub_state()}, separators=(",", ":"))
+    for ws in list(clients):
+        try:
+            await ws.send(data)
+        except Exception:
+            pass
+
+
+def pads_message():
+    return json.dumps({"op": "pads", "pads": direct["pads"].snapshot()}, separators=(",", ":"))
+
+
+def pads_changed():
+    """From a reader thread: send the pages the button states, once per burst of changes."""
+    loop = direct["loop"]
+    if loop is None or direct["queued"]:
+        return
+    direct["queued"] = True
+    try:
+        loop.call_soon_threadsafe(lambda: asyncio.ensure_future(push_pads()))
+    except RuntimeError:                                 # loop closed: the bridge is stopping
+        direct["queued"] = False
+
+
+async def push_pads():
+    direct["queued"] = False
+    if direct["pads"] is None:
+        return
+    data = pads_message()
     for ws in list(clients):
         try:
             await ws.send(data)
@@ -591,6 +624,8 @@ async def page_handler(ws, *_):
     asyncio.ensure_future(announce_page(ws))
     try:
         await ws.send(json.dumps(latest))
+        if direct["pads"] is not None:                 # direct MFD buttons: the units known so far
+            await ws.send(pads_message())
         await page_messages(ws)
     except Exception:
         pass                                   # page closed/reloaded abruptly: nothing to report
@@ -1051,6 +1086,7 @@ def parse_args(argv=None):
     ap.add_argument("--no-deck", action="store_true")              # Stream Deck module off
     ap.add_argument("--passphrase", default=None)                   # SC 5.0 telemetry passphrase (secret: never logged)
     ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
+    ap.add_argument("--direct-buttons", action="store_true")         # read MFD units here (> 32 buttons, WinWing)
     return ap.parse_args(argv)
 
 
@@ -1121,11 +1157,19 @@ async def _run(args, here):
         if SERVES_PAGES and os.path.isfile(os.path.join(MFD_DIR, "mfd-live.html")):
             log(f"MFD panel served at http://127.0.0.1:{args.port}/mfd/")
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
+        if getattr(args, "direct_buttons", False):
+            direct.update(loop=asyncio.get_running_loop(), queued=False)
+            pads = hidpads.DirectPads(log, pads_changed)
+            if pads.start():
+                direct["pads"] = pads
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, args))
         await asyncio.gather(source, report(), status_loop(), timer_loop(),
                              *([deck.ticker()] if config["deck"] else []))
     finally:
+        if direct["pads"] is not None:
+            pads, direct["pads"], direct["loop"] = direct["pads"], None, None
+            await asyncio.get_running_loop().run_in_executor(None, pads.stop)
         await server.__aexit__(None, None, None)
 
 

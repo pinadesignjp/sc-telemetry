@@ -394,10 +394,11 @@ const dep = s => (s || "").replace("VEHICLE_COMPONENT_DEPLOYMENT_STATE_", "");
 function connect() {
   ws = new WebSocket(WS_URL);
   ws.onopen = () => { link = "bridge"; };
-  ws.onclose = () => { link = "nobridge"; F = null; hubSt = null; setTimeout(connect, 2000); };
+  ws.onclose = () => { link = "nobridge"; F = null; hubSt = null; directPads = null; setTimeout(connect, 2000); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.ack) { onAck(m); return; }
+    if (m.op === "pads") { setDirectPads(m.pads); return; }      // direct MFD buttons (the app reads the units)
     if (m.op) { onOpReply(m); return; }                        // protocol replies (mute toggle, layout save)
     if (m.hub) hubSt = m.hub;
     if (!("status" in m)) return;                              // hub-only update (mute changed)
@@ -1408,7 +1409,22 @@ for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
 // product IDs) and, when two units share an id, sits in its "pad" slot. A taught unit has a "map" (button index per
 // OSB). Previous button states are kept per pad slot, not per id: two identical units share an id.
 const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
-const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+// Direct MFD buttons (app setting): the bridge reads the units itself and sends their buttons, because the browser
+// shows at most 32 buttons per unit (WinWing MFDs have 50). Same ids and button numbers as the browser's; slots
+// from 100. A direct unit replaces the browser's copy of the same vendor / product, so nothing reacts twice.
+let directPads = null;    // null: the bridge doesn't send them (setting off, or no link)
+function setDirectPads(list) {
+  directPads = (Array.isArray(list) ? list : []).filter(d => d && typeof d.id === "string" && Number.isInteger(d.index))
+    .map(d => { const down = new Set(d.down || []), n = Math.max(0, Math.min(256, d.count | 0));
+                return { id: d.id, index: d.index, direct: true, buttons: Array.from({ length: n }, (_, i) => ({ pressed: down.has(i) })) }; });
+}
+const vidPid = id => { const m = /Vendor: ([0-9a-f]{4}) Product: ([0-9a-f]{4})/i.exec(id); return m ? (m[1] + ":" + m[2]).toLowerCase() : null; };
+function pads() {
+  const browser = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+  if (!directPads) return browser;
+  const taken = new Set(directPads.map(p => vidPid(p.id)).filter(Boolean));
+  return [...directPads, ...browser.filter(p => !taken.has(vidPid(p.id)))];
+}
 const padMatches = (s, p) => !!s.device && p.id.toLowerCase().includes(s.device.toLowerCase()) && (s.pad == null || s.pad === p.index);
 function pollPads() {
   for (const s of SCREENS) held[s.id].clear();
@@ -1547,7 +1563,8 @@ function drawAdjust(sid) {
     const [x, y] = osbPoint(k, b), cls = L ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
     ticks += `<div class="tick ${cls}" style="left:${x}px;top:${y}px"></div>`;
   }
-  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}</span>`
+  const via = s.device ? pads().find(x => padMatches(s, x)) : null;   // the connected unit: read directly or by the browser
+  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
                         : `<span class="warn">no unit</span>`;
   const where = s.auto ? `fitted · size ${Math.round(s.size)}` : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
   let mid;

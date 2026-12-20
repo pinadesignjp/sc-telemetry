@@ -59,6 +59,8 @@ DEFAULT_SETTINGS = {"sc_dir": keys.SC_DIR_DEFAULT, "channel": "LIVE", "autostart
                     # layout (bridge.py). panel_display / panel_size: the single panel's display before windows
                     # existed, moved into the layout once (App._migrate_panel_display)
                     "panel_display": "", "panel_size": None, "panel_autostart": False,
+                    # MFD buttons read by the bridge, not the browser (units with more than 32 buttons: WinWing)
+                    "mfd_direct_buttons": False,
                     # force feedback script (empty folder = the starcitizen-moza-ffb folder next to this one)
                     # ffb_stop_mode: "leave" = a running script finishes its session by itself (gear_ffb.py);
                     # "end" = STOP / quit / game gone ends it (scripts that never exit on their own, e.g. SC-FFB)
@@ -345,9 +347,10 @@ class App:
     # ---------------------------------------------------------------- actions
     def _argv(self, demo=False, record=None):
         s = self.store.settings
+        direct = ["--direct-buttons"] if s.get("mfd_direct_buttons") else []
         if demo:
-            return ["--fake"] + ([] if s.get("deck_enabled", True) else ["--no-deck"])
-        argv = ["--sc-dir", s["sc_dir"], "--channel", s["channel"]]
+            return ["--fake"] + ([] if s.get("deck_enabled", True) else ["--no-deck"]) + direct
+        argv = ["--sc-dir", s["sc_dir"], "--channel", s["channel"]] + direct
         if s.get("game_passphrase"):
             argv += ["--passphrase", s["game_passphrase"]]
         if not s.get("deck_enabled", True):
@@ -1121,6 +1124,15 @@ class PanelSetup:
         tk.Checkbutton(w, text="Open the cockpit windows with START / DEMO (they close with STOP)", variable=self.autostart,
                        command=self.save_autostart, font=f, fg=TEXT, bg=BG, selectcolor=PANEL, highlightthickness=0,
                        activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
+
+        tk.Label(w, text="MFD BUTTONS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        self.direct = tk.BooleanVar(value=bool(s.get("mfd_direct_buttons")))
+        tk.Checkbutton(w, text="Read MFD buttons directly (WinWing and other units with more than 32 buttons)",
+                       variable=self.direct, command=self.save_direct, font=f, fg=TEXT, bg=BG, selectcolor=PANEL,
+                       highlightthickness=0, activebackground=BG, activeforeground=TEXT).pack(anchor="w", padx=10)
+        tk.Label(w, text="The browser only sees the first 32 buttons of a unit. With this on, the app reads the units\n"
+                         "itself (nothing to install or remap). Off: the browser reads them, as before (Cougars).",
+                 font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14)
         row = tk.Frame(w, bg=BG)
         row.pack(fill="x", padx=14, pady=14)
         flat_button(row, "Close", w.destroy, f).pack(side="right")
@@ -1230,6 +1242,21 @@ class PanelSetup:
             self.app.store.save()
         except OSError as e:
             self.say(f"couldn't save: {e}", RED)
+
+    def save_direct(self):
+        on = bool(self.direct.get())
+        self.app.store.settings["mfd_direct_buttons"] = on
+        try:
+            self.app.store.save()
+        except OSError as e:
+            self.say(f"couldn't save: {e}", RED)
+            return
+        self.app._log_line(f"direct MFD buttons turned {'on' if on else 'off'}")
+        if self.app.hub.running and bridge.hub["mode"] in ("game", "demo"):
+            self.say("Restarting the bridge to use it - open windows reconnect by themselves.", GREEN)
+            self.app._restart(self.app._argv(demo=bridge.hub["mode"] == "demo"))
+        else:
+            self.say("Used from the next START / DEMO.", GREEN)
 
     def identify(self):
         for d in self.displays:

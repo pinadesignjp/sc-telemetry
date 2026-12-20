@@ -173,7 +173,9 @@ What works where:
   display, e.g. a 1920×720 panel behind both bezels.
 - **MFDs with their own screens** (WinWing, MOZA and similar): one window per MFD display. **Not tested on
   that hardware yet** — if you have it, please try [docs/testing-mfd-units.md](docs/testing-mfd-units.md)
-  and report back.
+  and report back. Units with more than 32 buttons (WinWing MFDs have 50): tick **Read MFD buttons
+  directly** in Setup. Browsers only see a unit's first 32 buttons; with this on, the app reads the units
+  itself. Nothing to install or remap.
 - **Any spare monitor**: no MFD hardware needed; click the buttons with the mouse.
 
 The windows are Chrome or Edge in kiosk mode, each with its own browser profile (Setup → **Browser folder**).
