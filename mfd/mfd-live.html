@@ -87,6 +87,27 @@
   .qt .qbox { display: flex; gap: 10px; margin-top: auto; padding-top: 12px; flex: none; }
   .qt .qbox div { flex: 1; border: 1px solid var(--faint); padding: 6px 4px; font-size: 14px; color: var(--dim); text-align: center; overflow: hidden; }
   .qt .qbox b { display: block; font-size: 28px; font-weight: normal; color: var(--fg); white-space: nowrap; }
+  /* jump point (wormhole) transit, shown on the QT page while one is under way (5.0 LIVE 2026-12-20) */
+  .qt .jban { margin: 8px 0 6px; font-size: 34px; line-height: 1.35; letter-spacing: .06em; text-align: center; border-radius: 3px; white-space: nowrap; overflow: hidden; }
+  .qt .jban.app { color: var(--dim); border: 1px solid var(--faint); } .qt .jban.chg, .qt .jban.fail { color: #000; background: var(--minor); }
+  .qt .jban.peg { color: #fff; background: var(--major); } .qt .jban.tr { color: var(--major); border: 2px solid var(--major); }
+  .qt .jban.brk { color: #000; background: var(--ok); } .qt .jban.done { color: var(--ok); border: 2px solid var(--ok); }
+  .qt .jeqh { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); letter-spacing: .16em; margin-bottom: 3px; }
+  .qt .jeqh b { font-weight: normal; }
+  .qt .jeq { display: flex; gap: 4px; height: 44px; } .qt .jeq div { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; }
+  .qt .jeq i { flex: 1; background: #0b2630; } .qt .jeq i.c { background: var(--fg); } .qt .jeq i.a { background: var(--minor); }
+  .qt .jeq i.r { background: var(--major); } .qt .jeq i.w { background: #fff; } .qt .jeq i.p { opacity: .7; }
+  .qt .jfly { position: relative; margin-top: 5px; height: 104px; border: 1px solid #0f2c38; overflow: hidden; } .qt .jfly svg { position: absolute; left: 0; top: 0; }
+  .qt .jfly .ov { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+  .qt .jfly small { font-size: 13px; color: var(--dim); letter-spacing: .16em; } .qt .jfly .n { font-size: 52px; line-height: 1; }
+  .qt .jfly .n.sm { font-size: 34px; letter-spacing: .06em; } .qt .jfly em { font-style: normal; font-size: 12px; color: #7fd3b5; letter-spacing: .12em; }
+  .qt .jnv { margin-top: 5px; border: 1px solid #1d4a3e; padding: 4px 8px 5px; color: #7fd3b5; }
+  .qt .jnv .h { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: .16em; color: #4f9c84; }
+  .qt .jnv .a { font-size: 15px; letter-spacing: .08em; height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qt .jnv .s { font-size: 11px; color: #4f9c84; letter-spacing: .1em; white-space: nowrap; overflow: hidden; }
+  .qt .jlog { margin-top: 5px; min-height: 96px; padding: 4px 10px; } .qt .jlog pre { font: 11px/14px Consolas, "Cascadia Mono", monospace; color: var(--faint); margin: 0; }
+  .qt .jlog .t { display: flex; justify-content: space-between; }
+  .qt .jbox { padding-top: 6px; } .qt .jbox b { font-size: 24px; }
 
   /* systems board */
   .sys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 6px; }
@@ -404,7 +425,7 @@ function connect() {
     if (!("status" in m)) return;                              // hub-only update (mute changed)
     link = m.status === "live" ? "live" : m.status === "connected" ? "spawn" : "nogame";
     quietLink = m.status === "connected" && m.note === "quiet";   // 5.0: connected, but the game sends nothing
-    if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); trackQT(); }
+    if (m.frame) { F = m.frame; lastFrame = performance.now(); fpsCount++; trackRadar(); trackCallouts(); trackTerrain(); trackTurn(); trackBio(); trackQT(); trackJP(); }
   };
 }
 setInterval(() => { fps = fpsCount; fpsCount = 0; }, 1000);
@@ -1255,6 +1276,7 @@ function qtLog(ph, now) {
     <div class="ql">${rows.join("")}</div><div class="qnf"><span>NAVAC INTEGRATION</span><span>${QT_FOOT[sq] || "NOMINAL"}</span></div></div>`;
 }
 function qtPage(sid) {
+  if (jpShown(performance.now() / 1000)) return jpPage(sid);          // a jump point transit takes the page over
   const now = performance.now() / 1000, ph = qt.phase;
   const lost = qtLost(ph, now);
   const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -1316,6 +1338,234 @@ function qtPage(sid) {
   return `<div class="qt">${hdr}${banner}${body}</div>`;
 }
 
+// ===== jump point (wormhole) transit (5.0 LIVE 2026-12-20, Stanton <-> Pyro both ways; 4.10 Nyx alike) =====
+// The game says nothing about it: quantum_travel.state stays IDLE. What it does: the G meter jumps to a flat 203.94 for
+// 5-7 s while the speed freezes at the entry value; that frozen speed holds for the whole ~91 s tunnel while the G meter
+// throws 1-50 G bursts and the quantum fuel drains (~4 % a transit); the location flips to the other system mid-tunnel;
+// at the exit the speed breaks out (330 -> 1225 m/s) and bleeds off at 40-50 G. Same rule as SC-FFB's transit fix:
+// in on a repeated G >= 150 with a repeated speed (a crash never repeats both), out when the speed leaves the frozen value.
+// The page: words invented (CSR log, advisories, charge %), timing and numbers real (G, speed, fuel, location, times).
+// NAVAC's estimate comes from the pilot's own earlier transits of the corridor, kept per window in localStorage.
+const JP_DONE_S = 12;                          // the page stays up this long after the exit
+const JP_CASES = "navac.jp.cases";             // { "PYRO-STANTON": [{ dur, fuel, dir, t, failed }] }
+const JP_SEED = { "PYRO-STANTON": [            // the two recorded transits (2026-12-20, Constellation Mk V)
+  { dur: 91.1, fuel: 4.09, dir: "STANTON>PYRO", t: 1797699186000, seed: true },
+  { dur: 92.9, fuel: 4.18, dir: "PYRO>STANTON", t: 1797699500000, seed: true }] };
+const JP_ADV = { calm: ["PATH STABLE", "PATH UPDATED", "CORRIDOR NOMINAL", "HOLD PRESENT VECTOR", "FLOW LAMINAR"],
+  mild: ["BOUNDARY CAUTION", "MANIFOLD CROSSING", "VECTOR DRIFT", "CORRECTION ADVISED", "PATH UPDATED"],
+  strong: ["DIRECTIONAL KICK", "SHEAR TRANSIENT", "CORRIDOR NARROWING", "BRANCH INTERSECT", "BOUNDARY CONTACT RISK"] };
+const JP_NOISE = ["DIMENSIONAL BOUNDARY · FLUX", "FRAME REFERENCE LOST", "CAUSAL DRIFT ±{f} S", "NAV SOLUTION · UNRESOLVABLE",
+  "DEAD RECKONING ENGAGED", "MANIFOLD CURVATURE +{n}", "STAR CATALOG · NO MATCH", "CHRONOMETER SKEW {n} MS", "PATH BRANCH {h} REJECTED",
+  "FIELD GEOMETRY UNSTABLE", "BISECTING CORRIDOR {h}", "LOCAL METRIC · NON-EUCLIDEAN", "ECHO RETURN · SELF", "TIDAL SHEAR · {side}"];
+const jp = { run: null, prev: null, plateau: 0, approach: false, bags: {}, eq: { t: 0, lvl: new Array(18).fill(0), pk: new Array(18).fill(0) } };
+const jpRoute = id => (String(id).replace(/^RR_JP_/, "").match(/[A-Z][a-z]+/g) || []).map(x => x.toUpperCase());
+const jpKey = (a, b) => [a, b].sort().join("-");
+function jpCases(key) { const all = store.get(JP_CASES, null) || JP_SEED; return (all[key] || []).filter(c => !c.failed).slice(-10); }
+function jpSave(key, c) { const all = store.get(JP_CASES, null) || JSON.parse(JSON.stringify(JP_SEED)); (all[key] = all[key] || []).push(c); store.set(JP_CASES, all); }
+function jpDraw(k) {                           // shuffled advisories: never the same order, no immediate repeat
+  const b = jp.bags[k] || (jp.bags[k] = { q: [], last: "" });
+  if (!b.q.length) { b.q = JP_ADV[k].slice().sort(() => Math.random() - .5); if (b.q[0] === b.last) b.q.push(b.q.shift()); }
+  return (b.last = b.q.shift());
+}
+function jpLog(r, t, txt, cls = "", o = {}) { r.csr.push({ t, txt, cls, ...o }); if (r.csr.length > 40) r.csr.shift(); }
+function trackJP() {                           // every frame, whichever page is showing
+  const now = performance.now() / 1000, gm = +V("flight.instruments.g_meter.current") || 0, spd = +V("flight.instruments.speed") || 0;
+  const qf = +V("flight.instruments.quantum_fuel") || 0, seated = !!g("vehicle.state");
+  const h = g("actor.state.location.hierarchy") || [], last = h.length ? h[h.length - 1] : {};
+  const id = String(last.id || ""), sys = h.length ? h[0].display_name || "" : "", place = last.display_name || "";
+  const p = jp.prev; jp.prev = { g: gm, spd };
+  jp.approach = seated && id.startsWith("RR_JP_");
+  let r = jp.run;
+  if (!seated) { if (r && !r.exit) jp.run = null; return; }           // logged out or left the seat mid-tunnel
+  if (!r || r.exit) {
+    if (gm >= 150 && (!p || p.g < 150)) jp.plateau = now;
+    if (p && gm >= 150 && gm === p.g && spd === p.spd) {
+      const [from = "—", to = "—"] = jpRoute(id);
+      r = jp.run = { t0: jp.plateau || now, spd, fuel0: qf * 100, sys0: sys, place0: place, from, to, key: jpKey(from, to),
+        cases: jpCases(jpKey(from, to)), peg: null, flip: null, exit: null, shear: [], bursts: [], csr: [], nav: [], nextNoise: 0 };
+      jpLog(r, r.t0, "APERTURE LOCK", "warn"); jpLog(r, r.t0 + 1.4, "TIDAL SHEAR RISING", "warn"); jpLog(r, r.t0 + 3, "FIELD CHARGE · HOLD", "warn");
+    }
+    return;
+  }
+  if (!r.peg && gm < 150) {
+    r.peg = now; r.nextNoise = now + 3;
+    jpLog(r, now, "FIELD PEGGED · INSERTION", "red", { em: "!!" }); jpLog(r, now + .4, "MANIFOLD BOUNDARY CROSSED", "red", { em: "!!" });
+  }
+  if (!r.flip && sys && sys !== r.sys0) { r.flip = now; r.sys1 = sys; r.nav.push({ t: now, txt: "FRAME HANDOFF · " + sys.replace(/ System$/i, "").toUpperCase(), lvl: 3 }); }
+  if (Math.abs(spd - r.spd) > 0.5) {         // breakout
+    r.exit = now; r.exitSpd = spd; r.dur = now - r.t0; r.fuelUsed = r.fuel0 - qf * 100;
+    r.failed = sys === r.sys0;                 // hypothesis: a collapsed transit spits you out on the side you entered from
+    r.sys1 = sys; r.place1 = place;
+    const s = sys.replace(/ System$/i, "").toUpperCase();
+    if (r.failed) { jpLog(r, now, "CORRIDOR COLLAPSE", "red", { em: "!!" }); jpLog(r, now + 1.2, "EJECTED · POSITION UNRESOLVED", "warn"); jpLog(r, now + 2.4, "SYSTEM FIX · " + s, "", { commit: true }); }
+    else { jpLog(r, now, "BREAKOUT", "red", { em: "!!" }); jpLog(r, now + 1.2, "STAR FIELD REACQUIRED"); jpLog(r, now + 2.2, "CLOCK RESYNC");
+           jpLog(r, now + 3.4, "SYSTEM FIX · " + s + (place ? " · " + place.toUpperCase() : ""), "", { commit: true }); }
+    jpSave(r.key, { dur: +r.dur.toFixed(1), fuel: +r.fuelUsed.toFixed(2), dir: r.from + ">" + r.to, t: Date.now(), failed: r.failed || undefined });
+    return;
+  }
+  if (r.peg) {
+    r.shear.push([now, gm]); if (r.shear.length > 2400) r.shear.shift();
+    if (gm > 25 && p && gm - p.g > 6) {      // a G burst: a manifold crosses the tunnel, NAVAC advises
+      r.bursts.push({ t: now, g: gm, a: Math.random() * 180, dir: Math.random() < .5 ? -1 : 1 });
+      const lastAdv = r.nav.length ? r.nav[r.nav.length - 1].t : -9;
+      if (now - lastAdv > 2.5) r.nav.push({ t: now, txt: jpDraw(gm > 32 ? "strong" : "mild"), lvl: gm > 32 ? 2 : 1 });
+    } else if (r.nav.every(n => now - n.t > 7)) r.nav.push({ t: now, txt: jpDraw("calm"), lvl: 0 });
+    if (now >= r.nextNoise) {
+      const hx = () => Math.floor(Math.random() * 65535).toString(16).toUpperCase().padStart(4, "0");
+      const s = JP_NOISE[Math.floor(Math.random() * JP_NOISE.length)].replace("{f}", (Math.random() * .9).toFixed(2))
+        .replace("{n}", String(Math.floor(Math.random() * 900))).replace("{h}", hx()).replace("{side}", Math.random() < .5 ? "PORT" : "STARBOARD");
+      jpLog(r, now, s, gm > 25 ? "warn" : "", { glitch: true }); r.nextNoise = now + 2.6 + Math.random() * 3.2;
+    }
+  }
+}
+function jpPhase(now) {
+  const r = jp.run;
+  if (r && !r.exit) return !r.peg ? "CHG" : now - r.peg < .7 ? "PEG" : "TR";
+  if (r && now - r.exit < 4.5) return r.failed ? "FAIL" : "BRK";
+  if (r && now - r.exit < JP_DONE_S) return r.failed ? "FAIL" : "DONE";
+  return jp.approach ? "APP" : "OFF";
+}
+const jpActive = now => !["OFF", "APP"].includes(jpPhase(now));        // takes over the QT page and pulls it up
+const jpShown = now => jpActive(now) || (jpPhase(now) === "APP" && qt.phase === "OFF");
+function jpEq(now, ph, gm) {                   // the equaliser: climbs through the plateau, pegs at insertion, then reads the shear
+  const e = jp.eq, r = jp.run, n = e.lvl.length;
+  if (now - e.t < .05) return; e.t = now;
+  const pegged = ph === "PEG" || ((ph === "BRK" || ph === "FAIL") && now - r.exit < .8);
+  for (let b = 0; b < n; b++) {
+    const ns = qtHash(b * 3.1 + Math.floor(now * 14) * .7);
+    let v = 0;
+    if (ph === "APP") v = .06 + .06 * ns;
+    else if (ph === "CHG") v = Math.min(.9, (1 - Math.exp(-(now - r.t0) / 3.1)) * (.8 + .2 * qtHash(b + 1))) + .06 * ns;
+    else if (pegged) v = 1;
+    else if (ph === "TR") v = .1 + .85 * Math.min(1, gm / 45) * (.55 + .45 * Math.sin(b * .7 + now * 1.3) ** 2) + .12 * ns;
+    else if (ph === "BRK" || ph === "FAIL") v = Math.max(0, 1 - (now - r.exit - .8) / 2.5) * (.5 + .5 * ns);
+    e.lvl[b] += (Math.min(1, v) - e.lvl[b]) * (pegged ? .6 : .35);
+    e.pk[b] = Math.max(e.lvl[b], e.pk[b] - .012);
+  }
+}
+function jpPage(sid) {
+  const now = performance.now() / 1000, ph = jpPhase(now), r = jp.run && ph !== "APP" ? jp.run : null;
+  const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const gm = +V("flight.instruments.g_meter.current") || 0, spd = +V("flight.instruments.speed") || 0, qf = (+V("flight.instruments.quantum_fuel") || 0) * 100;
+  const hh = g("actor.state.location.hierarchy") || [], idNow = hh.length ? String(hh[hh.length - 1].id || "") : "";
+  const [from = "—", to = "—"] = r ? [r.from, r.to] : jpRoute(idNow), key = jpKey(from, to);
+  const cases = r ? r.cases : jpCases(key), mean = cases.length ? cases.reduce((s, c) => s + c.dur, 0) / cases.length : null;
+  const mfuel = cases.length ? cases.reduce((s, c) => s + c.fuel, 0) / cases.length : null;
+  const loc = hh.map(x => (x.display_name || "").toUpperCase()).slice(-2);
+  const hdr = `<div class="qhdr"><span>QT · JUMP POINT</span><span class="loc">${esc(loc.join(" › "))}</span></div>`;
+  const MAP = { APP: ["app", "JUMP POINT"], CHG: ["chg", "APERTURE"], PEG: ["peg", "INSERTION"], TR: ["tr", "CORRIDOR TRANSIT"],
+    BRK: ["brk", "BREAKOUT"], DONE: ["done", "TRANSIT COMPLETE"], FAIL: ["fail", "TRANSIT INCOMPLETE"] };
+  const ban = `<div class="jban ${MAP[ph][0]}" style="${ph === "CHG" && Math.floor(now * 6) % 4 === 0 ? "opacity:.55" : ""}">${MAP[ph][1]}</div>`;
+  jpEq(now, ph, gm);
+  const pegged = ph === "PEG" || ((ph === "BRK" || ph === "FAIL") && r && now - r.exit < .8), SEG = 8;
+  const charge = ph === "CHG" ? Math.min(99, Math.round((1 - Math.exp(-(now - r.t0) / 3)) * 100)) : ph === "PEG" || ph === "TR" ? 100
+    : (ph === "BRK" || ph === "FAIL") ? Math.max(0, Math.round(100 - (now - r.exit) * 30)) : ph === "APP" ? 3 : 0;
+  let eq = "";
+  for (let b = 0; b < jp.eq.lvl.length; b++) {
+    let col = "";
+    for (let s = 0; s < SEG; s++) {
+      const on = (s + 1) / SEG <= jp.eq.lvl[b] + .02, pk = Math.round(jp.eq.pk[b] * SEG) - 1 === s;
+      const c = pegged ? (Math.floor(now * 12) % 2 ? "w" : "r") : s >= SEG - 2 ? "r" : s >= SEG - 4 ? "a" : "c";
+      col += `<i class="${on ? c : pk ? c + " p" : ""}"></i>`;
+    }
+    eq += `<div>${col}</div>`;
+  }
+  const eqh = `<div class="jeqh"><span>${ph === "TR" ? "FIELD SPECTRUM" : "CORRIDOR CHARGE"}</span><b style="color:${ph === "PEG" || ph === "TR" ? "var(--major)" : ph === "CHG" ? "var(--minor)" : "var(--fg)"}">${
+    ph === "TR" ? "OVERRANGE" : ph === "DONE" ? "—" : charge + "%"}</b></div>`;
+  // the tunnel: receding rings bent by the shear, a crossing manifold per real G burst, streaks, flashes
+  const W = 454, H = 102, cx = W / 2, cy = H / 2, shear = ph === "TR" ? Math.min(1, gm / 40) : ph === "CHG" ? .15 : 0;
+  const k = ph === "APP" ? .05 : ph === "CHG" ? .15 + (now - r.t0) * .12 : ph === "TR" || ph === "PEG" ? 1.1 : (ph === "BRK" || ph === "FAIL") ? Math.max(.1, 1.2 - (now - r.exit) * .3) : .04;
+  let svg = "";
+  if (ph !== "DONE") for (let i = 0; i < 14; i++) {
+    const pr = ((i / 14) + now * k * .35) % 1, rad = 4 + pr * pr * 300, a = (ph === "BRK" ? .35 : ph === "APP" ? .25 : .6) * (1 - pr);
+    const col = ph === "BRK" ? "#5dffa8" : ph === "CHG" || ph === "FAIL" ? "#ffbf3a" : "#63d6ff";
+    const w = 1 + shear * .4 * Math.sin(now * 4 + i) * pr;
+    svg += `<ellipse cx="${cx}" cy="${cy}" rx="${(rad * w).toFixed(1)}" ry="${(rad * .5 / w).toFixed(1)}" fill="none" stroke="${col}" stroke-opacity="${a.toFixed(2)}"
+      transform="rotate(${(shear * 6 * Math.sin(now * 3 + i)).toFixed(1)} ${cx} ${cy})"/>`;
+  }
+  if (r && ph === "TR") for (const m of r.bursts) {
+    const age = now - m.t; if (age < 0 || age > 1.6) continue;
+    const pr = age / 1.6, al = Math.sin(pr * Math.PI) * Math.min(1, m.g / 40), x = cx + m.dir * (pr - .5) * W * 1.2;
+    for (let j = 0; j < 4; j++) svg += `<ellipse cx="${x.toFixed(0)}" cy="${cy}" rx="${(30 + j * 26 + pr * 40).toFixed(0)}" ry="${((30 + j * 26 + pr * 40) * .35).toFixed(0)}"
+      fill="none" stroke="#ffbf3a" stroke-width="2" stroke-opacity="${(al * .8).toFixed(2)}" transform="rotate(${m.a.toFixed(0)} ${x.toFixed(0)} ${cy})"/>`;
+  }
+  if (ph === "TR" || ph === "PEG" || ph === "CHG") {
+    const n = ph === "CHG" ? 8 + (now - r.t0) * 6 : 10 + shear * 40;
+    for (let s = 0; s < n; s++) {
+      const a = qtHash(s + Math.floor(now * 20) * .37) * 6.283, r1 = 10 + qtHash(s * 7 + Math.floor(now * 20)) * 160, L = 6 + shear * 26;
+      svg += `<line x1="${(cx + Math.cos(a) * r1).toFixed(0)}" y1="${(cy + Math.sin(a) * r1 * .5).toFixed(0)}" x2="${(cx + Math.cos(a) * (r1 + L)).toFixed(0)}"
+        y2="${(cy + Math.sin(a) * (r1 + L) * .5).toFixed(0)}" stroke="${ph === "CHG" ? "#ffbf3a" : "#d8f6ff"}" stroke-opacity="${ph === "CHG" ? .35 : (.12 + shear * .35).toFixed(2)}"/>`;
+    }
+  }
+  if (r && (ph === "BRK" || ph === "DONE" || ph === "FAIL")) for (let s = 0; s < 40; s++)
+    svg += `<rect x="${(qtHash(s + 5) * W).toFixed(0)}" y="${(qtHash(s + 9) * H).toFixed(0)}" width="1.5" height="1.5" fill="#d8f6ff" fill-opacity="${(.3 + .5 * qtHash(s + 2)).toFixed(2)}"/>`;
+  const flash = ph === "PEG" ? .55 * (1 - (now - r.peg) / .7) : r && r.exit && now - r.exit < .5 ? .6 * (1 - (now - r.exit) / .5) : 0;
+  if (flash > 0) svg += `<rect width="${W}" height="${H}" fill="#d8f6ff" fill-opacity="${flash.toFixed(2)}"/>`;
+  let fl, fn, fi, fc = "var(--fg)", sm = false;
+  if (ph === "APP") { fl = "STANDING BY"; fn = from + " ▸ " + to; sm = true; fc = "var(--dim)";
+    fi = mean != null ? `NAVAC · ${cases.length} PRIOR CASE${cases.length > 1 ? "S" : ""} · MEAN ${mean.toFixed(1)} S` : "NAVAC · NO PRIOR CASES"; }
+  else if (ph === "CHG") { fl = "APERTURE CHARGE"; fn = charge + "%"; fi = "HOLD FOR INSERTION"; fc = "var(--minor)"; }
+  else if (ph === "PEG" || ph === "TR") {
+    const el = now - r.t0;
+    if (mean != null) { const rem = mean - el, over = rem < 0;
+      fl = over ? "OVER ESTIMATE" : "EST. TIME REMAINING"; fn = over ? "+" + qtT(Math.ceil(-rem)) : qtT(Math.ceil(rem));
+      fi = `NAVAC ESTIMATE · ${cases.length} CASE${cases.length > 1 ? "S" : ""} · MEAN ${mean.toFixed(1)} S`; fc = over ? "var(--minor)" : rem < 6 ? "#d8f6ff" : "var(--fg)"; }
+    else { fl = "IN CORRIDOR"; fn = qtT(el); fi = "NAVAC · NO PRIOR CASES · BASELINE CAPTURE"; }
+  } else {
+    fl = r.failed ? "TIME IN CORRIDOR" : "TRANSIT TIME"; fn = r.dur.toFixed(1) + " S"; fc = r.failed ? "var(--minor)" : "var(--ok)";
+    const d = mean != null ? r.dur - mean : 0;
+    fi = r.failed ? "TRANSIT INCOMPLETE" : mean != null ? `ESTIMATE ${mean.toFixed(1)} S · Δ ${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} S (${d >= 0 ? "+" : "−"}${Math.abs(d / mean * 100).toFixed(1)}%)` : "BASELINE RECORDED · CASE 1";
+  }
+  const fly = `<div class="jfly"><svg width="${W}" height="${H}">${svg}</svg><div class="ov"><small>${fl}</small><span class="n${sm ? " sm" : ""}" style="color:${fc}">${esc(fn)}</span><em>${esc(fi)}</em></div></div>`;
+  // NAVAC: calm, clinical
+  let tr = "";
+  if (r && r.peg && r.shear.length > 1) {
+    const a = r.peg, b = r.exit || Math.max(now, a + (mean || 90)), Ws = 438, Hs = 20;
+    tr = r.shear.filter(([t]) => t >= a).map(([t, v]) => `${((t - a) / (b - a) * Ws).toFixed(1)},${(Hs - Math.min(v, 60) / 60 * (Hs - 2) - 1).toFixed(1)}`).join(" ");
+    tr = `<polyline points="${tr}" fill="none" stroke="#7fd3b5"/>` + r.bursts.filter(m => m.g > 30).map(m => `<rect x="${((m.t - a) / (b - a) * Ws - 1).toFixed(0)}" y="1" width="2" height="4" fill="#ffbf3a"/>`).join("");
+  }
+  const nv = r && (r.nav.find(n => n.lvl === 3 && now - n.t < 4.5) || r.nav.filter(n => now - n.t < 5.5).pop());
+  let na = "", nac = "#7fd3b5";
+  if ((ph === "DONE" || ph === "BRK" || ph === "FAIL") && now - r.exit > 2) na = r.failed ? `TRANSIT INCOMPLETE · FUEL LOSS ${r.fuelUsed.toFixed(1)}% · CASE LOGGED`
+    : `TRANSIT LOGGED · CASE ${cases.length + 1}` + (mean != null ? ` · ${(mean / r.dur * 100).toFixed(0)}% OF ROUTE MEAN` : " · BASELINE");
+  else if (ph === "TR" && nv) { na = nv.txt; nac = nv.lvl === 2 ? "#ffd27a" : nv.lvl === 1 ? "#c9e7a0" : nv.lvl === 3 ? "#d8f6ff" : nac; }
+  else if (ph === "TR") na = "PATH STABLE"; else if (ph === "CHG" || ph === "PEG") na = "INSERTION PROFILE · NOMINAL"; else if (ph === "APP") na = "CORRIDOR PROFILE LOADED";
+  const used = r ? (r.exit ? r.fuelUsed : r.fuel0 - qf) : 0;
+  const ns = r && !r.exit && r.peg ? `DRIVE DRAW ${used.toFixed(2)}%` + (mfuel != null ? ` · ROUTE MEAN ${mfuel.toFixed(2)}%` : "") + ` · ENTRY ${r.spd.toFixed(1)} M/S`
+    : r && r.exit ? `DRIVE DRAW ${r.fuelUsed.toFixed(2)}% · EXIT ${Math.round(r.exitSpd)} M/S · ${now - r.exit > 6 ? "DATASET QUEUED" : "ANALYSING"}` : "";
+  const nav = `<div class="jnv"><div class="h"><span>NAVAC · CORRIDOR SHEAR</span><span>${from}–${to} · CASE ${cases.length + 1}</span></div>
+    <svg width="438" height="20"><line x1="0" x2="438" y1="10" y2="10" stroke="#1d4a3e" stroke-dasharray="3 4"/>${tr}</svg>
+    <div class="a" style="color:${nac}">${esc(na)}</div><div class="s">${esc(ns)}</div></div>`;
+  // CSR log: the commercial nav computer, struggling
+  const q = Math.floor(now * 10), hn = j => qtHash(q * 7 + j), hx = j => Math.floor(hn(j) * 65535).toString(16).toUpperCase().padStart(4, "0");
+  const ch = ph === "TR" ? `FIELD COH ${(Math.max(.05, .9 - gm / 60) + .05 * hn(1)).toFixed(4)}  METRIC ${hx(2)}:${hx(3)}\nREF FRAME ${hn(4) < .5 ? "LOST" : "SEARCH"}  τ ${(hn(5) * 9).toFixed(2)}`
+    : ph === "CHG" || ph === "PEG" ? `FIELD ${charge}%  EMITTER ${String(Math.min(12, 1 + Math.floor(charge / 8.5))).padStart(2)}/12\nAPERTURE Δ ${(1 - charge / 100 + .02 * hn(1)).toFixed(3)}`
+    : r ? `STARS ${Math.min(40, Math.floor((now - r.exit) * 12))}/40  CLOCK Δ ${(Math.max(0, 2 - (now - r.exit)) * .4).toFixed(2)} S\nFRAME ${now - r.exit > 2 ? "OK" : "…"}`
+    : `PROFILE ${from}-${to}  SPEED ${Math.round(spd)}\nCHARGE STANDBY`;
+  const lines = r ? r.csr.filter(l => l.t <= now).slice(-6) : [{ t: 0, txt: "GATEWAY · " + (hh.length ? (hh[hh.length - 1].display_name || "").toUpperCase() : "—") },
+    { t: 0, txt: "CORRIDOR PROFILE · " + from + "–" + to }, { t: 0, txt: "CORRIDOR CHARGE · STANDBY" }];
+  const glitch = (s, kk) => s.replace(/[A-Z0-9]/g, (c, i) => qtHash(i * 3.3 + Math.floor(now * 9)) < kk ? "▓░▒/#"[Math.floor(qtHash(i + now) * 5)] : c);
+  const rows = lines.map((l, j) => {
+    const lastL = j === lines.length - 1, nchar = Math.floor((now - l.t) * 45), typing = nchar < l.txt.length;
+    let txt = typing ? l.txt.slice(0, nchar) : l.txt;
+    if (l.glitch && ph === "TR" && lastL) txt = glitch(txt, Math.min(.25, gm / 160));   // too much data for the screen to keep up
+    const cls = (lastL && !l.cls ? "act" : l.cls || "done") + (l.commit ? " commit" : "");
+    const em = l.em ? `<em class="r">${l.em}</em>` : !lastL ? `<em class="k">[ OK ]</em>` : "";
+    const cur = lastL && !l.commit && (typing || Math.floor(now * 2.5) % 2 === 0) ? '<i class="cur"></i>' : "";
+    return `<div class="l ${cls}"><span>${esc(txt)}${cur}</span>${em}</div>`;
+  });
+  const sq = ph === "TR" ? "DEAD RECKONING" : ph === "CHG" || ph === "PEG" ? "INSERTION" : r ? "RE-SYNC" : "STANDBY";
+  const foot = { APP: "CORRIDOR PROFILE LOADED", CHG: "TELEMETRY ACTIVE", PEG: "TELEMETRY ACTIVE", TR: "ANALYSIS ACTIVE",
+    BRK: "ANALYSIS ACTIVE", FAIL: "DEVIATION RECORDED", DONE: r && now - r.exit > 6 ? "DATASET QUEUED" : "ANALYSIS ACTIVE" }[ph];
+  const log = `<div class="qlog jlog"><div class="t"><span>CSR NAVIGATION SYSTEMS</span><span>${sq}</span></div><pre>${esc(ch.split("\n")[0])}</pre>
+    <div class="ql">${rows.join("")}</div><div class="qnf"><span>NAVAC INTEGRATION</span><span>${foot}</span></div></div>`;
+  const bx = (l, v, c) => `<div>${l}<b${c ? ` style="color:${c}"` : ""}>${esc(v)}</b></div>`;
+  const boxes = ph === "TR" || ph === "PEG" || ph === "CHG" ? bx("IN CORRIDOR", qtT(now - r.t0)) + bx("G METER", gm.toFixed(0), gm > 30 ? "var(--minor)" : "") + bx("QT FUEL USED", used.toFixed(1) + "%")
+    : r ? bx(r.failed ? "IN CORRIDOR" : "TRANSIT", r.dur.toFixed(1) + " s") + bx("SPEED", String(Math.round(spd))) + bx(r.failed ? "FUEL LOST" : "QT FUEL USED", r.fuelUsed.toFixed(1) + "%", r.failed ? "var(--minor)" : "var(--ok)")
+    : bx("SPEED", String(Math.round(spd))) + bx("G METER", gm.toFixed(1)) + bx("QT FUEL", qf.toFixed(1) + "%");
+  return `<div class="qt">${hdr}${ban}${eqh}<div class="jeq">${eq}</div>${fly}${nav}${log}<div class="qbox jbox">${boxes}</div></div>`;
+}
+
 function updateNav(dens) {
   // NAV page: only when in NAV mode AND high enough to actually use QT (thin enough air); hysteresis on the way back
   const q = (V("annunciators.qdrv") || "").replace("ANNUNCIATOR_STATE_", "");
@@ -1324,7 +1574,7 @@ function updateNav(dens) {
   const thin = navScreens.some(s => sv[s.id].navAuto) ? dens <= NAV_BACK_DENS : dens < NAV_JUMP_DENS;
   const inQuantum = ["TRAVELING", "ALIGNING", "COOLDOWN"].includes(qtState()) || qt.phase === "DROP" || qt.phase === "COOL";
   const aiming = nav && (+V("quantum_travel.calibration_ratio") || 0) > 0;   // target picked and calibrating: about to jump
-  const navReady = (nav && thin) || inQuantum || aiming;
+  const navReady = (nav && thin) || inQuantum || aiming || jpActive(performance.now() / 1000);
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
     if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
