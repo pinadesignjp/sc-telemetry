@@ -3,7 +3,8 @@
 #   - the Stream Deck plugin (.streamDeckPlugin)
 #   - one zip with those, the mfd folder (MFD pages + default callout sounds, next to the exe) and the guides;
 #     the XL profile ships inside the plugin (the .bat files stay in the repo for developers)
-# Push a tag like v0.3.0 to publish a GitHub Release with the zip attached.
+# Push a tag like v0.3.0 to publish a GitHub Release with the zip attached. A tag with a hyphen (v0.8.1-test.1)
+# publishes a pre-release instead: not marked "Latest", so the README's download link stays on the last release.
 # "Run workflow" on the Actions tab builds the same zip as a downloadable artifact, without a release.
 name: Build release package
 
@@ -92,5 +93,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: ${{ env.ZIP }}
-          prerelease: false
-          body: Download the zip below. Setup and everyday use are in the README.
+          # a tag with a hyphen (v0.8.1-test.1) is a test build: pre-release, never marked "Latest"
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
+          body: ${{ contains(github.ref_name, '-') && 'Test build for testers, not the current release. Download the zip below; what to test is in docs/testing-mfd-units.md.' || 'Download the zip below. Setup and everyday use are in the README.' }}

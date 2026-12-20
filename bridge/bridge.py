@@ -39,6 +39,8 @@ Options:
                                  Passphrase). Or set SC_TELEMETRY_PASSPHRASE. Never logged or recorded.
     --allow-origin ORIGIN        also accept connections from this browser Origin (repeatable; "*" = any).
                                  By default only native programs and file:// pages may connect.
+    --direct-buttons             read the MFD units here and send their buttons to the pages (hidpads.py), for
+                                 units with more than the browser's 32 buttons (WinWing MFDs)
 Stop with Ctrl+C.
 
 The SC Telemetry app (app.py) runs this same bridge inside its window: it calls
@@ -56,6 +58,7 @@ import time
 import audio
 import callouts
 import deck
+import hidpads
 import keys
 import schema
 import sounds
@@ -72,7 +75,7 @@ except ImportError:                                       # older websockets: we
     from websockets import serve
     SERVES_PAGES = False
 
-VERSION = "0.8.0"
+VERSION = "0.8.1-test.2"
 
 clients = set()
 panels = set()                     # Stream Deck settings panels (catalog only, no frames)
@@ -101,6 +104,8 @@ origins = {}                       # ws -> its Origin header, logged once we kno
 ALLOWED_ORIGINS = {None, "null"}
 allowed_origins = set(ALLOWED_ORIGINS)
 refused_logged = {}                # origin -> time last logged, so a page retrying can't flood the log
+# --direct-buttons: the bridge reads the MFD units (hidpads.py) and sends their buttons to the pages
+direct = {"pads": None, "loop": None, "queued": False}
 def _mfd_dir():
     """The MFD pages and the default callout sounds. From source: the repo's mfd folder next to this one.
     In the release (a one-file exe that unpacks itself to a temporary folder): the mfd folder the release zip
@@ -299,6 +304,34 @@ async def push_hub():
             pass
 
 
+def pads_message():
+    return json.dumps({"op": "pads", "pads": direct["pads"].snapshot()}, separators=(",", ":"))
+
+
+def pads_changed():
+    """From a reader thread: send the pages the button states, once per burst of changes."""
+    loop = direct["loop"]
+    if loop is None or direct["queued"]:
+        return
+    direct["queued"] = True
+    try:
+        loop.call_soon_threadsafe(lambda: asyncio.ensure_future(push_pads()))
+    except RuntimeError:                                 # loop closed: the bridge is stopping
+        direct["queued"] = False
+
+
+async def push_pads():
+    direct["queued"] = False
+    if direct["pads"] is None:
+        return
+    data = pads_message()
+    for ws in list(clients):
+        try:
+            await ws.send(data)
+        except Exception:
+            pass
+
+
 async def set_muted(muted):
     voice["muted"] = voice["player"].muted = bool(muted)
     _save_settings()
@@ -317,7 +350,7 @@ async def hub_op(ws, msg):
     screens from the page's adjust mode."""
     op, var = msg.get("op"), msg.get("var")
     if op == "layout.save":
-        err = save_layout_window(msg.get("window"), msg.get("screens"))
+        err = save_layout_window(msg.get("window"), msg.get("screens"), msg.get("fit"))
         reply = {"op": "error", "id": msg.get("id"), "err": err} if err else {"op": "ack", "id": msg.get("id"), "ok": True}
     elif var != "hub.callout.muted" or op not in ("set", "toggle"):
         reply = {"op": "error", "id": msg.get("id"), "err": "unknown_var" if op in ("set", "toggle") else "unknown_op"}
@@ -545,15 +578,33 @@ def update_layout(change):
     return None
 
 
-def save_layout_window(wid, screens):
-    """Replace one window's screens in the layout file (other windows and the window's other fields stay).
-    Returns an error text, or None."""
+FIT_V, FIT_H = ("middle", "bottom", "top"), ("spread", "together", "left", "right")
+FIT_DEFAULT = {"v": "middle", "h": "spread", "scale": 1.0}
+
+
+def clean_fit(f):
+    """Where a window's fitted screens sit (adjust mode V / H / PgUp / PgDn). None = leave the window's as it is."""
+    if f is None:
+        return None
+    if not isinstance(f, dict) or f.get("v", "middle") not in FIT_V or f.get("h", "spread") not in FIT_H:
+        raise ValueError("fit: unknown value")
+    try:
+        scale = round(_num(f.get("scale", 1.0), 0.2, 1.0), 3)
+    except ValueError:
+        raise ValueError("fit: scale out of range")
+    return {"v": f.get("v", "middle"), "h": f.get("h", "spread"), "scale": scale}
+
+
+def save_layout_window(wid, screens, fit=None):
+    """Replace one window's screens (and where its fitted screens sit, when given) in the layout file. Other
+    windows and the window's other fields stay. Returns an error text, or None."""
     if not isinstance(wid, str) or not 0 < len(wid) <= 40:
         return "window id missing"
     if not isinstance(screens, list) or not 0 < len(screens) <= 8:
         return "screens missing"
     try:
         clean = [clean_screen(x) for x in screens]
+        fit = clean_fit(fit)
     except ValueError as e:
         return str(e)
     if len({x["id"] for x in clean}) != len(clean):
@@ -565,6 +616,10 @@ def save_layout_window(wid, screens):
             win = {"id": wid}
             layout["windows"].append(win)
         win["screens"] = clean
+        if fit == FIT_DEFAULT:
+            win.pop("fit", None)
+        elif fit is not None:
+            win["fit"] = fit
     err = update_layout(change)
     if not err:
         log(f"cockpit layout: saved window {wid} ({len(clean)} screen(s))")
@@ -592,6 +647,8 @@ async def page_handler(ws, *_):
     asyncio.ensure_future(announce_page(ws))
     try:
         await ws.send(json.dumps(latest))
+        if direct["pads"] is not None:                 # direct MFD buttons: the units known so far
+            await ws.send(pads_message())
         await page_messages(ws)
     except Exception:
         pass                                   # page closed/reloaded abruptly: nothing to report
@@ -1096,6 +1153,7 @@ def parse_args(argv=None):
     ap.add_argument("--no-deck", action="store_true")              # Stream Deck module off
     ap.add_argument("--passphrase", default=None)                   # SC 5.0 telemetry passphrase (secret: never logged)
     ap.add_argument("--allow-origin", action="append", default=[])   # extra Origin values to accept; "*" = any
+    ap.add_argument("--direct-buttons", action="store_true")         # read MFD units here (> 32 buttons, WinWing)
     return ap.parse_args(argv)
 
 
@@ -1166,11 +1224,19 @@ async def _run(args, here):
         if SERVES_PAGES and os.path.isfile(os.path.join(MFD_DIR, "mfd-live.html")):
             log(f"MFD panel served at http://127.0.0.1:{args.port}/mfd/")
         hub.update(running=True, mode="replay" if args.replay else "demo" if args.fake else "game")
+        if getattr(args, "direct_buttons", False):
+            direct.update(loop=asyncio.get_running_loop(), queued=False)
+            pads = hidpads.DirectPads(log, pads_changed)
+            if pads.start():
+                direct["pads"] = pads
         source = (replay_loop(args.replay, args.speed, args.start, args.loop, args.freeze) if args.replay
                   else fake_loop() if args.fake else game_loop(args.game, args))
         await asyncio.gather(source, report(), status_loop(), timer_loop(),
                              *([deck.ticker()] if config["deck"] else []))
     finally:
+        if direct["pads"] is not None:
+            pads, direct["pads"], direct["loop"] = direct["pads"], None, None
+            await asyncio.get_running_loop().run_in_executor(None, pads.stop)
         await server.__aexit__(None, None, None)
 
 

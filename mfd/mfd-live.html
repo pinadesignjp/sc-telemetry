@@ -270,6 +270,16 @@ const SETS = {   // page buttons (top row, OSB 1-5) and annunciator strip per se
   flight:  { tabs: ["FLT", "IFCS", "NAV", null, null],   ann: "flt", device: "b352" },
 };
 let layoutNote = "";      // why the hub's layout couldn't be used (shown in the link box)
+// Fitted screens (no x / y / size): where they sit in the window. Per window, saved with the layout as "fit".
+//   v: middle / bottom / top · h: spread (even gaps) / together (centred) / left / right · scale: 0.2-1 of the fitted size
+const FIT_V = ["middle", "bottom", "top"], FIT_H = ["spread", "together", "left", "right"], FIT_GAP = 0.04;
+const FIT = { v: "middle", h: "spread", scale: 1 };
+function readFit(f) {
+  if (!f || typeof f !== "object") return;
+  if (FIT_V.includes(f.v)) FIT.v = f.v;
+  if (FIT_H.includes(f.h)) FIT.h = f.h;
+  if (typeof f.scale === "number" && f.scale >= 0.2 && f.scale <= 1) FIT.scale = f.scale;
+}
 let winInfo = false;      // the hub window asks for the link box ("info": true)
 function hubWindow(id) {  // synchronous on purpose: the screens must be known before anything is drawn
   const x = new XMLHttpRequest();
@@ -302,6 +312,7 @@ function fromHub(win) {   // screens without x / y / size are fitted to the wind
 function makeScreens() {
   if (q.has("window")) {
     const win = hubWindow(q.get("window")), list = win ? fromHub(win) : [];
+    if (win) readFit(win.fit);
     if (list.length) { winInfo = !!win.info; return list; }
     if (win) layoutNote = `window "${q.get("window")}" has no usable screens`;
     return [{ id: "flight", set: "flight", auto: true, device: SETS.flight.device }];   // something to look at, plus the note
@@ -416,10 +427,11 @@ const dep = s => (s || "").replace("VEHICLE_COMPONENT_DEPLOYMENT_STATE_", "");
 function connect() {
   ws = new WebSocket(WS_URL);
   ws.onopen = () => { link = "bridge"; };
-  ws.onclose = () => { link = "nobridge"; F = null; hubSt = null; setTimeout(connect, 2000); };
+  ws.onclose = () => { link = "nobridge"; F = null; hubSt = null; directPads = null; setTimeout(connect, 2000); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.ack) { onAck(m); return; }
+    if (m.op === "pads") { setDirectPads(m.pads); return; }      // direct MFD buttons (the app reads the units)
     if (m.op) { onOpReply(m); return; }                        // protocol replies (mute toggle, layout save)
     if (m.hub) hubSt = m.hub;
     if (!("status" in m)) return;                              // hub-only update (mute changed)
@@ -1662,7 +1674,22 @@ for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
 // product IDs) and, when two units share an id, sits in its "pad" slot. A taught unit has a "map" (button index per
 // OSB). Previous button states are kept per pad slot, not per id: two identical units share an id.
 const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
-const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+// Direct MFD buttons (app setting): the bridge reads the units itself and sends their buttons, because the browser
+// shows at most 32 buttons per unit (WinWing MFDs have 50). Same ids and button numbers as the browser's; slots
+// from 100. A direct unit replaces the browser's copy of the same vendor / product, so nothing reacts twice.
+let directPads = null;    // null: the bridge doesn't send them (setting off, or no link)
+function setDirectPads(list) {
+  directPads = (Array.isArray(list) ? list : []).filter(d => d && typeof d.id === "string" && Number.isInteger(d.index))
+    .map(d => { const down = new Set(d.down || []), n = Math.max(0, Math.min(256, d.count | 0));
+                return { id: d.id, index: d.index, direct: true, buttons: Array.from({ length: n }, (_, i) => ({ pressed: down.has(i) })) }; });
+}
+const vidPid = id => { const m = /Vendor: ([0-9a-f]{4}) Product: ([0-9a-f]{4})/i.exec(id); return m ? (m[1] + ":" + m[2]).toLowerCase() : null; };
+function pads() {
+  const browser = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
+  if (!directPads) return browser;
+  const taken = new Set(directPads.map(p => vidPid(p.id)).filter(Boolean));
+  return [...directPads, ...browser.filter(p => !taken.has(vidPid(p.id)))];
+}
 const padMatches = (s, p) => !!s.device && p.id.toLowerCase().includes(s.device.toLowerCase()) && (s.pad == null || s.pad === p.index);
 function pollPads() {
   for (const s of SCREENS) held[s.id].clear();
@@ -1737,7 +1764,7 @@ function saveLayout() {
     return o;
   });
   adj.saving = "save-" + Date.now();
-  ws.send(JSON.stringify({ op: "layout.save", id: adj.saving, window: q.get("window"), screens }));
+  ws.send(JSON.stringify({ op: "layout.save", id: adj.saving, window: q.get("window"), screens, fit: FIT }));
   adjNote("saving…");
 }
 function onOpReply(m) {
@@ -1746,11 +1773,46 @@ function onOpReply(m) {
   if (m.op === "ack") location.replace(noAdjustUrl());    // saved: back to the normal panel with the new layout
   else adjNote("not saved: " + (m.err || "unknown error"), true);
 }
+function fitNote(what) {
+  const n = SCREENS.filter(x => x.auto).length;
+  adjNote(n ? what : what + " - no fitted screens (F fits this one, Shift+F all)", !n);
+}
+function fitCycle(key, list) {
+  FIT[key] = list[(list.indexOf(FIT[key]) + 1) % list.length];
+  adj.dirty = true;
+  fitNote(`fitted screens: ${FIT.v} · ${FIT.h}`);
+}
+function snapEdge(list, edge) {      // flush against a display edge; the other axis stays where it is
+  const dpr = devicePixelRatio || 1, W = innerWidth * dpr, H = innerHeight * dpr;
+  for (const x of list) {
+    x.auto = false;
+    if (edge === "left") x.x = 0; else if (edge === "right") x.x = Math.round(W - x.size);
+    else if (edge === "top") x.y = 0; else x.y = Math.round(H - x.size);
+  }
+  adj.dirty = true;
+  adjNote(`${list.length > 1 ? "all screens" : list[0].id}: ${edge} edge`);
+}
+function lineUp(s) {                 // every screen: the selected one's size and height, side by side in x order
+  if (SCREENS.length < 2) { adjNote("only one screen in this window", true); return; }
+  const row = [...SCREENS].sort((a, b) => a.x - b.x), at = row.indexOf(s), gap = Math.round(s.size * FIT_GAP);
+  row.forEach((x, i) => Object.assign(x, { auto: false, size: s.size, y: s.y, x: Math.round(s.x + (i - at) * (s.size + gap)) }));
+  adj.dirty = true;
+  adjNote(`lined up with ${s.id}`);
+}
 addEventListener("keydown", e => {
   if (!ADJUST) return;
   const s = SCREENS[adj.sel], k = e.key, step = e.shiftKey ? 10 : 1;
   const fix = () => { s.auto = false; adj.dirty = true; };   // moved by hand: no longer fitted
-  if (k === "Tab") adj.sel = (adj.sel + (e.shiftKey ? SCREENS.length - 1 : 1)) % SCREENS.length;
+  const arrow = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" }[k];
+  if (arrow && (e.ctrlKey || e.metaKey)) snapEdge(e.shiftKey ? SCREENS : [s], arrow);   // Ctrl(+Shift)+arrow: to that edge
+  else if (k === "v" || k === "V") fitCycle("v", FIT_V);
+  else if (k === "h" || k === "H") fitCycle("h", FIT_H);
+  else if (k === "PageUp" || k === "PageDown") {
+    FIT.scale = Math.round(Math.min(1, Math.max(0.2, FIT.scale + (k === "PageUp" ? 0.05 : -0.05))) * 100) / 100;
+    adj.dirty = true; fitNote(`fitted size ${Math.round(FIT.scale * 100)}%`);
+  }
+  else if (k === "a" || k === "A") lineUp(s);
+  else if (k === "Tab") adj.sel = (adj.sel + (e.shiftKey ? SCREENS.length - 1 : 1)) % SCREENS.length;
   else if (k === "ArrowLeft") { fix(); s.x -= step; } else if (k === "ArrowRight") { fix(); s.x += step; }
   else if (k === "ArrowUp") { fix(); s.y -= step; } else if (k === "ArrowDown") { fix(); s.y += step; }
   else if (k === "+" || k === "=" || k === ";") { fix(); s.size += step; }
@@ -1759,7 +1821,10 @@ addEventListener("keydown", e => {
   else if (k === "]" || k === "}") bezelEdit(s, "spread", k === "}" ? 0.02 : 0.005);
   else if (k === "," || k === "<") bezelEdit(s, "inset", k === "<" ? -0.01 : -0.002);
   else if (k === "." || k === ">") bezelEdit(s, "inset", k === ">" ? 0.01 : 0.002);
-  else if (k === "f" || k === "F") { s.auto = true; adj.dirty = true; }
+  else if (k === "f" || k === "F") {                          // F: this screen fitted again · Shift+F: every screen
+    for (const x of e.shiftKey ? SCREENS : [s]) x.auto = true;
+    adj.dirty = true;
+  }
   else if (k === "b" || k === "B") { s.bezel = null; adj.dirty = true; }
   else if (k === "Delete" || k === "Backspace") { freeUnit(s); adj.learn = null; adj.dirty = true; adjNote(`${s.id}: unit freed`); }
   else if (k === "t" || k === "T") {
@@ -1801,17 +1866,22 @@ function drawAdjust(sid) {
     const [x, y] = osbPoint(k, b), cls = L ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
     ticks += `<div class="tick ${cls}" style="left:${x}px;top:${y}px"></div>`;
   }
-  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}</span>`
+  const via = s.device ? pads().find(x => padMatches(s, x)) : null;   // the connected unit: read directly or by the browser
+  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
                         : `<span class="warn">no unit</span>`;
-  const where = s.auto ? `fitted · size ${Math.round(s.size)}` : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
+  const where = s.auto ? `fitted · ${FIT.v} · ${FIT.h}${FIT.scale < 1 ? " · " + Math.round(FIT.scale * 100) + "%" : ""} · size ${Math.round(s.size)}`
+                       : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
   let mid;
   if (L) mid = `<div class="big">Press the flashing button<br>(OSB ${L.map.length + 1} of 20)</div>
     <div class="keys">clockwise from top-left · Esc stops</div>`;
   else if (!s.device && sel) mid = `<div class="big">Press any button on the<br>MFD around this screen</div>`;
   else if (!s.device) mid = `<div class="dim">select this screen (click or Tab),<br>then press a button on its MFD</div>`;
   else mid = "";
-  const keys = sel && !L ? `<div class="keys">drag or arrows: move (Shift ×10) · + − or wheel: size<br>F: fit to window · [ ]: OSB spread · , .: OSB inset · B: Cougar spacing<br>
-    Tab: next screen · Delete: free unit · T: teach buttons<br>Enter: save · Esc: leave without saving</div>` : "";
+  const keys = sel && !L ? `<div class="keys">drag or arrows: move (Shift ×10) · + − or wheel: size<br>
+    Ctrl+arrows: snap to edge (+Shift: all) · A: line up<br>
+    F: fit (Shift+F: all) · fitted: V up/down · H across<br>
+    PgUp/PgDn: fitted size · [ ]: OSB spread · , .: OSB inset<br>
+    B: Cougar spacing · Tab: next · Delete: free unit · T: teach<br>Enter: save · Esc: leave without saving</div>` : "";
   const fresh = adj.note && performance.now() - adj.noteT < 5000;
   const status = (fresh && sel ? `<div class="${adj.warn ? "warn" : "ok"}" style="font-size:19px">${adj.note}</div>` : "")
     + (sel && !pads().length ? `<div class="warn" style="font-size:18px">no MFD units seen yet - press any MFD button once</div>` : "")
@@ -1827,10 +1897,17 @@ function drawAdjust(sid) {
 function place() {
   const dpr = devicePixelRatio || 1;
   const fit = SCREENS.filter(s => s.auto);
-  if (fit.length) {          // largest equal squares side by side, spread evenly, centred vertically
-    const W = innerWidth * dpr, H = innerHeight * dpr, N = fit.length;
-    const size = Math.floor(Math.min(H, W / N)), gap = (W - N * size) / (N + 1);
-    fit.forEach((s, i) => Object.assign(s, { size, x: Math.round(gap * (i + 1) + size * i), y: Math.round((H - size) / 2) }));
+  if (fit.length) {          // largest equal squares in a row (times FIT.scale), placed by FIT.v / FIT.h
+    const W = innerWidth * dpr, H = innerHeight * dpr, N = fit.length, spread = FIT.h === "spread";
+    const size = Math.floor(Math.min(H, W / (spread ? N : N + (N - 1) * FIT_GAP)) * FIT.scale);
+    const y = FIT.v === "top" ? 0 : FIT.v === "bottom" ? H - size : (H - size) / 2;
+    let step, x0;
+    if (spread) { const gap = (W - N * size) / (N + 1); step = size + gap; x0 = gap; }
+    else {
+      const gap = Math.round(size * FIT_GAP), row = N * size + (N - 1) * gap;
+      step = size + gap; x0 = FIT.h === "left" ? 0 : FIT.h === "right" ? W - row : (W - row) / 2;
+    }
+    fit.forEach((s, i) => Object.assign(s, { size, x: Math.round(x0 + step * i), y: Math.round(y) }));
   }
   for (const s of SCREENS) Object.assign(box(s.id).style, {
     left: s.x / dpr + "px", top: s.y / dpr + "px", transform: `scale(${s.size / S / dpr})`,
