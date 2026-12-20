@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -462,6 +463,10 @@ class App:
         wins = [w for w in layout["windows"] if isinstance(w, dict) and cockpit.WINDOW_ID.match(str(w.get("id", "")))]
         return wins, problem
 
+    def window_titles(self):
+        """{id: what the user calls it}: the window's "title" (Rename in Setup), else its id."""
+        return {w["id"]: window_title(w) for w in self.layout_windows()[0]}
+
     def panel_for(self, wid):
         if wid not in self.panels:
             self.panels[wid] = cockpit.Panel(wid, log=self._log_line)
@@ -657,13 +662,14 @@ class App:
 
         s = self.store.settings
         open_ids = self.open_ids()
-        notes = "; ".join(f"{k}: {v}" for k, v in self.panel_notes.items() if v and k not in open_ids)
+        titles = self.window_titles() if open_ids or any(self.panel_notes.values()) else {}
+        notes = "; ".join(f"{titles.get(k, k)}: {v}" for k, v in self.panel_notes.items() if v and k not in open_ids)
         if self.panel_waiting:
             self.panel_light.set(AMBER)
             self.panel_state.configure(text="opening (waiting for the bridge)...")
         elif open_ids:
             self.panel_light.set(AMBER if notes else GREEN)
-            self.panel_state.configure(text="open: " + ", ".join(open_ids) + (f" - {notes}" if notes else ""))
+            self.panel_state.configure(text="open: " + ", ".join(titles.get(k, k) for k in open_ids) + (f" - {notes}" if notes else ""))
         else:
             self.panel_light.set(AMBER if notes else OFF)
             self.panel_state.configure(text=notes or (
@@ -1082,6 +1088,34 @@ class FfbSettings:
         self.w.destroy()
 
 
+TITLE_MAX = 40
+
+
+def window_title(win):
+    """What the user calls a cockpit window: its "title" (any text, Rename in Setup), else its id. The id stays
+    fixed: the browser profile folder, the page address and the per-screen settings hang off it."""
+    t = win.get("title")
+    return t.strip() if isinstance(t, str) and t.strip() else str(win.get("id", ""))
+
+
+def clean_title(text):
+    """A window name as typed: one line, no control characters, up to TITLE_MAX. "" = back to the id."""
+    t = "".join(ch for ch in str(text) if ch.isprintable()).strip()
+    return t[:TITLE_MAX]
+
+
+def window_id_for(name, taken):
+    """A fixed id for a new window from the name typed: letters, digits, - and _; numbered if it's taken."""
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", name.strip()).strip("-_")[:20] or "window"
+    if not base[0].isalnum():
+        base = "w" + base
+    wid, n = base, 2
+    while wid in taken:
+        wid = f"{base}-{n}"
+        n += 1
+    return wid
+
+
 PRESETS = (   # (label, screens) for a new cockpit window; no position = fitted, no unit until claimed in Adjust
     ("Two MFDs side by side (systems + flight)",
      [{"id": "L", "set": "systems", "device": ""}, {"id": "R", "set": "flight", "device": ""}]),
@@ -1106,7 +1140,8 @@ class PanelSetup:
 
         tk.Label(w, text="COCKPIT WINDOWS", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(w, text="One window per display. Adjust opens it on its display: drag the screens onto your MFD\n"
-                         "bezels and press a button on each MFD to link it. Enter on the window saves, Esc cancels.",
+                         "bezels and press a button on each MFD to link it. Enter on the window saves, Esc cancels.\n"
+                         "Rename gives a window any name you like.",
                  font=fs, fg=DIM, bg=BG, justify="left").pack(anchor="w", padx=14)
         self.rows = tk.Frame(w, bg=BG)
         self.rows.pack(fill="x", padx=14, pady=(8, 0))
@@ -1138,6 +1173,9 @@ class PanelSetup:
         flat_button(row, "Close", w.destroy, f).pack(side="right")
         self.build_rows()
 
+    def title(self, wid):
+        return self.app.window_titles().get(wid, wid)
+
     def say(self, text, colour=DIM):
         self.note.configure(text=text, fg=colour)
 
@@ -1157,8 +1195,8 @@ class PanelSetup:
             d, dnote = cockpit.window_display(self.displays, win)
             screens = [x for x in win.get("screens", []) if isinstance(x, dict)]
             sets = ", ".join(str(x.get("set")) for x in screens)
-            name = win.get("name")
-            tk.Label(self.rows, text=wid, font=self.app.f_big, fg=TEXT, bg=BG, anchor="w").grid(row=2 * i, column=0, sticky="w", pady=(6, 0))
+            name, title = win.get("name"), window_title(win)
+            tk.Label(self.rows, text=title, font=self.app.f_big, fg=TEXT, bg=BG, anchor="w").grid(row=2 * i, column=0, sticky="w", pady=(6, 0))
             choice = tk.StringVar(value=cockpit.describe(d) if d else "(choose a display)")
             menu = tk.OptionMenu(self.rows, choice, *(names or ["(no displays found)"]),
                                  command=lambda label, wid=wid: self.set_display(wid, label))
@@ -1168,16 +1206,19 @@ class PanelSetup:
             menu.grid(row=2 * i, column=1, sticky="w", padx=(10, 0), pady=(6, 0))
             b1 = flat_button(self.rows, "Adjust", lambda wid=wid: self.adjust(wid), fs)
             b1.grid(row=2 * i, column=2, padx=(8, 0), pady=(6, 0))
+            b3 = flat_button(self.rows, "Rename...", lambda wid=wid: RenameWindow(self, wid), fs)
+            b3.grid(row=2 * i, column=3, padx=(4, 0), pady=(6, 0))
             b2 = flat_button(self.rows, "Remove", lambda wid=wid: self.remove(wid), fs)
-            b2.grid(row=2 * i, column=3, padx=(4, 0), pady=(6, 0))
+            b2.grid(row=2 * i, column=4, padx=(4, 0), pady=(6, 0))
             if self.locked:
-                for b in (menu, b1, b2):
+                for b in (menu, b1, b2, b3):
                     b.configure(state="disabled")
-            info = f"{len(screens)} screen{'s' if len(screens) != 1 else ''}: {sets or '-'}" + (f"  ·  {name}" if name else "")
+            info = (f"{len(screens)} screen{'s' if len(screens) != 1 else ''}: {sets or '-'}" + (f"  ·  {name}" if name else "")
+                    + (f"  ·  id {wid}" if title != wid else ""))
             if dnote:
                 info += f"  ·  {dnote}"
             tk.Label(self.rows, text=info, font=fs, fg=AMBER if dnote else DIM, bg=BG, anchor="w"
-                     ).grid(row=2 * i + 1, column=0, columnspan=4, sticky="w")
+                     ).grid(row=2 * i + 1, column=0, columnspan=5, sticky="w")
 
     def set_display(self, wid, label):
         d = next((x for x in self.displays if cockpit.describe(x) == label), None)
@@ -1194,7 +1235,7 @@ class PanelSetup:
             self.say(err, RED)
         else:
             self.app.panel_notes[wid] = ""
-            self.say(f"{wid}: display {d['n']}.")
+            self.say(f"{self.title(wid)}: display {d['n']}.")
             if self.app.panel_for(wid).open:          # move it there now
 
                 def reopen():                         # no tk calls in here: close, then open (it starts its own thread)
@@ -1210,14 +1251,15 @@ class PanelSetup:
         win = next((x for x in self.app.layout_windows()[0] if x["id"] == wid), None)
         d, dnote = cockpit.window_display(self.displays, win or {})
         if d is None:
-            self.say(f"{wid}: {dnote}", AMBER)
+            self.say(f"{self.title(wid)}: {dnote}", AMBER)
             return
         self.app.open_panels(only=wid, adjust=True)
-        self.say(f"{wid} opens on display {d['n']} in adjust mode. Click that window (on a bezel rig: a spot "
+        self.say(f"{self.title(wid)} opens on display {d['n']} in adjust mode. Click that window (on a bezel rig: a spot "
                  "outside the screens), then follow the screen. Enter saves, Esc cancels.", GREEN)
 
     def remove(self, wid):
-        if not messagebox.askyesno(APP_NAME, f"Remove the cockpit window \"{wid}\"?\n\nIts screen positions and "
+        title = self.title(wid)                   # before it's gone from the layout
+        if not messagebox.askyesno(APP_NAME, f"Remove the cockpit window \"{title}\"?\n\nIts screen positions and "
                                              "linked MFDs are forgotten. This can't be undone.", parent=self.w):
             return
         err = bridge.update_layout(lambda layout: layout.update(
@@ -1228,7 +1270,7 @@ class PanelSetup:
         threading.Thread(target=self.app.close_panels, kwargs={"only": wid}, daemon=True).start()
         self.app.panel_notes.pop(wid, None)
         self.app._log_line(f"cockpit window {wid} removed")
-        self.say(f"{wid} removed.")
+        self.say(f"{title} removed.")
         self.build_rows()
 
     def open_browser_folder(self):
@@ -1287,7 +1329,7 @@ class AddWindow:
         n = 1
         while f"window-{n}" in taken:
             n += 1
-        tk.Label(w, text="NAME (letters, digits, - and _)", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(w, text="NAME (any text, e.g. Left monitor)", font=fs, fg=LABEL, bg=BG).pack(anchor="w", padx=14, pady=(12, 2))
         self.name = tk.StringVar(value="cockpit" if "cockpit" not in taken else f"window-{n}")
         tk.Entry(w, textvariable=self.name, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
                  highlightthickness=1, highlightbackground=LINE, width=26).pack(anchor="w", padx=14, ipady=4)
@@ -1314,10 +1356,11 @@ class AddWindow:
         flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
 
     def add(self):
-        wid = self.name.get().strip()
-        if not cockpit.WINDOW_ID.match(wid):
-            self.note.configure(text="name: letters, digits, - and _ (up to 24)")
+        title = clean_title(self.name.get())
+        if not title:
+            self.note.configure(text="give the window a name")
             return
+        wid = window_id_for(title, {x["id"] for x in self.setup.app.layout_windows()[0]})
         d = next((x for x in self.setup.displays if x["id"] == self.display.get()), None)
         label, screens = PRESETS[self.preset.get()]
 
@@ -1325,6 +1368,8 @@ class AddWindow:
             if any(isinstance(x, dict) and x.get("id") == wid for x in layout["windows"]):
                 return f"there is already a window called {wid}"
             win = {"id": wid, "name": label, "screens": json.loads(json.dumps(screens))}
+            if title != wid:
+                win["title"] = title
             if d is not None:
                 win["display"] = cockpit.display_ref(d)
             layout["windows"].append(win)
@@ -1332,8 +1377,61 @@ class AddWindow:
         if err:
             self.note.configure(text=err)
             return
-        self.setup.app._log_line(f"cockpit window {wid} added ({label})")
-        self.setup.say(f"{wid} added. Click Adjust to place its screens and link your MFDs.", GREEN)
+        self.setup.app._log_line(f"cockpit window {title} added ({label})" + (f", id {wid}" if title != wid else ""))
+        self.setup.say(f"{title} added. Click Adjust to place its screens and link your MFDs.", GREEN)
+        self.setup.build_rows()
+        self.w.destroy()
+
+
+class RenameWindow:
+    """A cockpit window's name in Setup and the app (any text). Its id, and so its browser profile, page address and
+    saved screen settings, stay as they are."""
+
+    def __init__(self, setup, wid):
+        self.setup, self.wid, app = setup, wid, setup.app
+        if setup.locked:
+            setup.say("Fix or delete the layout file first.", RED)
+            return
+        w = self.w = tk.Toplevel(setup.w, bg=BG)
+        w.title(f"{APP_NAME} - Rename a cockpit window")
+        w.transient(setup.w)
+        w.resizable(False, False)
+        f, fs = app.f, app.f_small
+        tk.Label(w, text=f"NAME (any text; the window keeps its id \"{wid}\")", font=fs, fg=LABEL, bg=BG
+                 ).pack(anchor="w", padx=14, pady=(12, 2))
+        self.name = tk.StringVar(value=setup.title(wid))
+        e = tk.Entry(w, textvariable=self.name, font=f, fg=TEXT, bg=PANEL, insertbackground=TEXT, relief="flat",
+                     highlightthickness=1, highlightbackground=LINE, width=34)
+        e.pack(anchor="w", padx=14, ipady=4)
+        e.select_range(0, "end")
+        e.focus_set()
+        e.bind("<Return>", lambda _e: self.save())
+        e.bind("<Escape>", lambda _e: w.destroy())
+        row = tk.Frame(w, bg=BG)
+        row.pack(fill="x", padx=14, pady=14)
+        self.note = tk.Label(row, text="Empty: back to the id.", font=fs, fg=DIM, bg=BG)
+        self.note.pack(side="left")
+        flat_button(row, "Save", self.save, f, fg=GREEN).pack(side="right")
+        flat_button(row, "Cancel", w.destroy, f).pack(side="right", padx=6)
+
+    def save(self):
+        wid, title = self.wid, clean_title(self.name.get())
+
+        def change(layout):
+            win = next((x for x in layout["windows"] if isinstance(x, dict) and x.get("id") == wid), None)
+            if win is None:
+                return f"window {wid} is gone"
+            if title and title != wid:
+                win["title"] = title
+            else:
+                win.pop("title", None)
+        err = bridge.update_layout(change)
+        if err:
+            self.note.configure(text=err, fg=RED)
+            return
+        shown = title or wid
+        self.setup.app._log_line(f"cockpit window {wid} renamed: {shown}")
+        self.setup.say(f"Renamed: {shown}.", GREEN)
         self.setup.build_rows()
         self.w.destroy()
 

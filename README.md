@@ -154,6 +154,7 @@ Cockpit windows → **Setup**:
 
 1. **Add window…** — a name, the display it goes on (**Identify** shows each display's number), and what's on
    it: **two MFDs side by side** (systems + flight) or **one MFD** (flight or systems).
+   **Rename…** gives a window any other name later.
 2. **Adjust** opens the window on its display in adjust mode:
 
    ![Adjust mode on a 1920x720 display](docs/images/adjust-mode.png)
