@@ -1420,6 +1420,7 @@ for (const s of SCREENS) box(s.id).addEventListener("pointerdown", e => {
 // product IDs) and, when two units share an id, sits in its "pad" slot. A taught unit has a "map" (button index per
 // OSB). Previous button states are kept per pad slot, not per id: two identical units share an id.
 const prev = {}, held = Object.fromEntries(SCREENS.map(s => [s.id, new Set()]));
+const pressAt = {}, TAP_MS = 2000;   // adjust mode: when each button's press started, per pad slot
 // Direct MFD buttons (app setting): the bridge reads the units itself and sends their buttons, because the browser
 // shows at most 32 buttons per unit (WinWing MFDs have 50). Same ids and button numbers as the browser's; slots
 // from 100. A direct unit replaces the browser's copy of the same vendor / product, so nothing reacts twice.
@@ -1441,9 +1442,21 @@ function pollPads() {
   for (const s of SCREENS) held[s.id].clear();
   if (!COUGARS && !ADJUST) return;
   for (const p of pads()) {
-    const was = prev[p.index] || [], now = p.buttons.map(b => b.pressed);
+    const seen = p.index in prev, was = prev[p.index] || [], now = p.buttons.map(b => b.pressed);
     prev[p.index] = now;
-    if (ADJUST) { now.forEach((d, i) => d && !was[i] && adjustPad(p, i)); continue; }
+    // Adjust links and teaches on a short press: down and up again within TAP_MS, with the press seen starting.
+    // A switch that is on when a unit shows up, or flipped while Adjust runs, never claims a screen (#4).
+    // Units the browser only shows after a press count from that moment (that press is the user's);
+    // units read directly are visible all along, so what they hold at first sight is ignored.
+    if (ADJUST) {
+      const down = pressAt[p.index] || (pressAt[p.index] = {}), t = performance.now();
+      if (!seen && !p.direct) now.forEach((d, i) => { if (d) down[i] = t; });
+      if (seen) now.forEach((d, i) => {
+        if (d && !was[i]) down[i] = t;
+        else if (!d && was[i]) { const t0 = down[i]; delete down[i]; if (t0 != null && t - t0 < TAP_MS) adjustPad(p, i); }
+      });
+      continue;
+    }
     for (const s of SCREENS) {
       if (!padMatches(s, p)) continue;
       for (let k = 1; k <= 20; k++) {
@@ -1484,7 +1497,7 @@ function adjustPad(p, bi) {
     return;
   }
   if (owner && owner !== target) { freeUnit(owner); adjNote(`unit moved from ${owner.id} to ${target.id}`); }
-  else adjNote(`${target.id}: ${shortDev(p.id)} claimed`);
+  else adjNote(`${target.id}: ${shortDev(p.id)} claimed (wrong unit? Delete frees it)`);
   target.device = p.id;
   target.pad = pads().filter(o => o.id === p.id).length > 1 ? p.index : null;   // identical units: remember the slot
   target.map = null;
