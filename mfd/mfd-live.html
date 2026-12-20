@@ -437,15 +437,15 @@ function onAck(m) {
 }
 
 // ===== pages =====
-const st = { armed: null, bioAuto: true, footWas: false, flt: { pin: null, auto: null }, radar: { echo: false, prev: null, since: 0 } };
+const st = { armed: null, footWas: false, flt: { auto: null }, radar: { echo: false, prev: null, since: 0 } };   // per-screen settings: sv
 const pw = k => !!V("power." + k);
 const flag = (label, on, action, sub) => ({ label, sub: () => sub ? sub() : (on() ? "ON" : "OFF"), lit: on, action });
 
 // FLT mode buttons: pinned mode = filled, auto-chosen mode = outlined with "auto"
 const modeBtn = m => ({ label: m,
-  sub: () => (st.flt.pin === m ? "PINNED" : !st.flt.pin && st.flt.auto === m ? "auto" : ""),
-  lit: () => !st.flt.pin && st.flt.auto === m, selFn: () => st.flt.pin === m,
-  fn: () => (st.flt.pin = st.flt.pin === m ? null : m) });
+  sub: sid => (sv[sid].fltPin === m ? "PINNED" : !sv[sid].fltPin && st.flt.auto === m ? "auto" : ""),
+  lit: sid => !sv[sid].fltPin && st.flt.auto === m, selFn: sid => sv[sid].fltPin === m,
+  fn: sid => setScreen(sid, "fltPin", sv[sid].fltPin === m ? null : m) });
 
 const OSB = {
   PWR: {
@@ -481,19 +481,19 @@ const OSB = {
     18: { label: "RANGE", sub: () => TERR_RANGES[tr.range] + " m",
           fn: () => { tr.range = (tr.range + 1) % TERR_RANGES.length; store.set("terrain.range", tr.range); } },
     17: { label: "CLEAR", sub: () => "trail", fn: () => { tr.pts = []; tr.edges = []; tr.lastG = null; } },
-    16: { label: "AUTO", sub: () => (tr.auto ? "POP-UP ON" : "OFF"), lit: () => tr.auto,
-          fn: () => { tr.auto = !tr.auto; store.set("terrain.auto", tr.auto); } },
+    16: { label: "AUTO", sub: sid => (sv[sid].gndAuto ? "POP-UP ON" : "OFF"), lit: sid => sv[sid].gndAuto,
+          fn: sid => setScreen(sid, "gndAuto", !sv[sid].gndAuto) },
     10: { label: "BACK", sub: sid => (sv[sid].gndJumped ? "to " + sv[sid].gndPrev : ""),
           fn: sid => { const w = sv[sid]; w.page = w.gndJumped ? w.gndPrev : w.home; w.gndJumped = false; w.gndDismissed = true; } },
   },
   BIO: {
-    15: { label: "AUTO", sub: () => (st.bioAuto ? "ON FOOT → BIO" : "OFF"), lit: () => st.bioAuto,
-          fn: () => { st.bioAuto = !st.bioAuto; } },
+    15: { label: "AUTO", sub: sid => (sv[sid].bioAuto ? "ON FOOT → BIO" : "OFF"), lit: sid => sv[sid].bioAuto,
+          fn: sid => setScreen(sid, "bioAuto", !sv[sid].bioAuto) },
   },
   FLT: {
     9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),   // ESP moved to IFCS only
     16: flag("CRUISE", () => !!(avail("ifcs_cruise_mode") || {}).e, "v_ifcs_throttle_swap_mode"),
-    15: { label: "AUTO", sub: () => (st.flt.pin ? "" : "ON"), lit: () => !st.flt.pin, fn: () => (st.flt.pin = null) },
+    15: { label: "AUTO", sub: sid => (sv[sid].fltPin ? "" : "ON"), lit: sid => !sv[sid].fltPin, fn: sid => setScreen(sid, "fltPin", null) },
     14: modeBtn("LAND"), 13: modeBtn("ATMO"), 12: modeBtn("SPACE"),
     11: { label: "CALLOUT",
           sub: () => (hubVoice() ? (hubSt.callout.muted ? "MUTED" : "ON") : co.blocked ? "NO AUDIO" : co.muted ? "MUTED" : "ON"),
@@ -527,7 +527,10 @@ const OSB = {
     8: flag("G-COMP", () => !!(avail("ifcs_gravity_compensation") || {}).e, "v_ifcs_gravity_compensation_toggle"),
     9: flag("WIND", () => !!(avail("ifcs_wind_compensation") || {}).e, "v_ifcs_wind_compensation_toggle"),
   },
-  NAV: {},
+  NAV: {
+    15: { label: "AUTO", sub: sid => (sv[sid].qtAuto ? "FLT → QT" : "OFF"), lit: sid => sv[sid].qtAuto,
+          fn: sid => setScreen(sid, "qtAuto", !sv[sid].qtAuto) },
+  },
 };
 
 const annCls = s => {
@@ -674,8 +677,8 @@ const BODY = {
       rows.map(([t, k]) => { const a = avail(k) || { e: false, a: false };
         return `<div><span>${t}</span><i class="${a.e ? "y" : ""}">${a.e ? "ON" : "off"}</i><i class="${a.a ? "y" : ""}">${a.a ? "ON" : "off"}</i></div>`; }).join("")}</div>`;
   },
-  FLT() {
-    return BODY[st.flt.pin || st.flt.auto || "ATMO"]();     // the bottom-row buttons show which mode and whether it's pinned
+  FLT(sid) {
+    return BODY[sv[sid].fltPin || st.flt.auto || "ATMO"](sid);   // the bottom-row buttons show which mode and whether it's pinned
   },
   ATMO() {
     const I = k => V("flight.instruments." + k);
@@ -743,6 +746,16 @@ const turn = { hist: [], rate: 0, valid: false };
 // ship class) is only needed with the gear up - see trackCallouts.
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
                 set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+// Per-screen settings (each MFD on its own: several WinWing / MOZA units, a spare monitor next to the main MFD):
+// automatic jumps to QT / GND / BIO and the FLT view pin. Kept in this window's browser profile, per window and screen.
+const SCREEN_KEY = sid => `screen.${q.get("window") || "-"}.${sid}.`;
+for (const s of SCREENS) Object.assign(sv[s.id], {
+  qtAuto: store.get(SCREEN_KEY(s.id) + "qtAuto", true),
+  gndAuto: store.get(SCREEN_KEY(s.id) + "gndAuto", store.get("terrain.auto", true)),   // was one switch per window
+  bioAuto: store.get(SCREEN_KEY(s.id) + "bioAuto", true),
+  fltPin: store.get(SCREEN_KEY(s.id) + "fltPin", null),
+});
+function setScreen(sid, key, value) { sv[sid][key] = value; store.set(SCREEN_KEY(sid) + key, value); }
 const co = { muted: store.get("callouts.muted", false), off: store.get("callouts.offsets", {}), done: new Set(),
              last: null, lastT: 0, playing: null, blocked: false, said: null, saidT: 0,
              sinkNow: false, gearNow: false, cgSince: 0, cgLast: 0, srLast: 0 };
@@ -1005,7 +1018,9 @@ function trackTerrain() {
 }
 function updateTerrPage() {
   const now = performance.now(), v = g("vehicle.state");
-  const inLand = !!v && (st.flt.pin || st.flt.auto) === "LAND";
+  // LAND: a flight screen pinned to LAND, or the automatic mode says LAND and not every flight screen is pinned away
+  const pins = screensWith("FLT").map(x => sv[x.id].fltPin);
+  const inLand = !!v && (pins.includes("LAND") || (st.flt.auto === "LAND" && !(pins.length && pins.every(Boolean))));
   const landed = !!V("flight.state.is_landed");
   const active = inLand && !landed;
   const fresh = active && !tr.inLandWas;                    // a new approach: the pop-up may come up again
@@ -1015,7 +1030,7 @@ function updateTerrPage() {
   for (const s of screensWith("GND")) {                    // every screen whose set has GND
     const w = sv[s.id];
     if (fresh) w.gndDismissed = false;
-    if (active && tr.auto && !w.gndDismissed && !w.gndJumped && w.page !== "GND" && w.page !== "BIO") {
+    if (active && w.gndAuto && !w.gndDismissed && !w.gndJumped && w.page !== "GND" && w.page !== "BIO") {
       w.gndPrev = w.page; w.page = "GND"; w.gndJumped = true;
     }
     if (w.gndJumped && !active && now - tr.offSince > TERR_BACK_MS) {
@@ -1031,7 +1046,7 @@ function updateBioPage() {
   const onFoot = !!loc && !loc.endsWith("SEATED");
   for (const s of screensWith("BIO")) {                    // every screen whose set has BIO
     const w = sv[s.id];
-    if (onFoot && !st.footWas && st.bioAuto && w.page !== "BIO") { w.bioPrev = w.page; w.page = "BIO"; w.bioJumped = true; }
+    if (onFoot && !st.footWas && w.bioAuto && w.page !== "BIO") { w.bioPrev = w.page; w.page = "BIO"; w.bioJumped = true; }
     if (!onFoot && st.footWas && w.bioJumped && w.page === "BIO") w.page = w.bioPrev;
     if (!onFoot) w.bioJumped = false;
   }
@@ -1335,7 +1350,7 @@ function updateNav(dens) {
   const navReady = (nav && thin) || inQuantum || aiming;
   for (const s of navScreens) {                            // every screen whose set has NAV
     const w = sv[s.id];
-    if (navReady && w.page === "FLT" && !st.navWas) { w.page = "NAV"; w.navAuto = true; }
+    if (navReady && w.page === "FLT" && !st.navWas && w.qtAuto) { w.page = "NAV"; w.navAuto = true; }
     if (!navReady && w.navAuto && w.page === "NAV") { w.page = "FLT"; w.navAuto = false; }
   }
   st.navWas = navReady;
