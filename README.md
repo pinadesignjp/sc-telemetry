@@ -159,9 +159,10 @@ Cockpit windows → **Setup**:
    ![Adjust mode on a 1920x720 display](docs/images/adjust-mode.png)
 
    - drag the squares onto your MFD bezels (arrow keys move by 1 pixel, Shift by 10; mouse wheel or + / −
-     for size; **F** fits them to the display again, **Shift+F** all of them);
+     for size; **F** fits them all to the display again);
    - line them up: **Ctrl+arrow** snaps the selected square to that edge of the display (**Ctrl+Shift+arrow**
-     all of them); **A** gives every square the selected one's size and height, side by side;
+     all of them); **A** gives every square the selected one's size and height, side by side. Moving one
+     square by hand leaves the others where they are;
    - fitted squares (not placed by hand) follow the display: **V** moves them to the middle, bottom or top,
      **H** spreads them out or keeps them together (centre, left, right), **PgUp / PgDn** sets their size;
    - **press any button on the MFD around each screen** to link that unit to it;

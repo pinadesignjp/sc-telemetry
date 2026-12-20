@@ -1521,17 +1521,20 @@ function onOpReply(m) {
 }
 function fitNote(what) {
   const n = SCREENS.filter(x => x.auto).length;
-  adjNote(n ? what : what + " - no fitted screens (F fits this one, Shift+F all)", !n);
+  adjNote(n ? what : what + " - the screens are placed by hand (F fits them again)", !n);
 }
 function fitCycle(key, list) {
   FIT[key] = list[(list.indexOf(FIT[key]) + 1) % list.length];
   adj.dirty = true;
   fitNote(`fitted screens: ${FIT.v} · ${FIT.h}`);
 }
+// A window is either all fitted or all placed by hand: moving one screen by hand freezes every fitted screen where
+// it is now (otherwise the rest re-fit around the gap, e.g. a lone screen growing to the full width). F fits them all.
+function handPlaced() { for (const x of SCREENS) x.auto = false; adj.dirty = true; }
 function snapEdge(list, edge) {      // flush against a display edge; the other axis stays where it is
   const dpr = devicePixelRatio || 1, W = innerWidth * dpr, H = innerHeight * dpr;
+  handPlaced();
   for (const x of list) {
-    x.auto = false;
     if (edge === "left") x.x = 0; else if (edge === "right") x.x = Math.round(W - x.size);
     else if (edge === "top") x.y = 0; else x.y = Math.round(H - x.size);
   }
@@ -1548,7 +1551,7 @@ function lineUp(s) {                 // every screen: the selected one's size an
 addEventListener("keydown", e => {
   if (!ADJUST) return;
   const s = SCREENS[adj.sel], k = e.key, step = e.shiftKey ? 10 : 1;
-  const fix = () => { s.auto = false; adj.dirty = true; };   // moved by hand: no longer fitted
+  const fix = handPlaced;                                     // moved by hand: none of them fitted any more
   const arrow = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" }[k];
   if (arrow && (e.ctrlKey || e.metaKey)) snapEdge(e.shiftKey ? SCREENS : [s], arrow);   // Ctrl(+Shift)+arrow: to that edge
   else if (k === "v" || k === "V") fitCycle("v", FIT_V);
@@ -1567,9 +1570,10 @@ addEventListener("keydown", e => {
   else if (k === "]" || k === "}") bezelEdit(s, "spread", k === "}" ? 0.02 : 0.005);
   else if (k === "," || k === "<") bezelEdit(s, "inset", k === "<" ? -0.01 : -0.002);
   else if (k === "." || k === ">") bezelEdit(s, "inset", k === ">" ? 0.01 : 0.002);
-  else if (k === "f" || k === "F") {                          // F: this screen fitted again · Shift+F: every screen
-    for (const x of e.shiftKey ? SCREENS : [s]) x.auto = true;
+  else if (k === "f" || k === "F") {                          // F (or Shift+F): every screen fitted again
+    for (const x of SCREENS) x.auto = true;
     adj.dirty = true;
+    adjNote(`fitted: ${FIT.v} · ${FIT.h}`);
   }
   else if (k === "b" || k === "B") { s.bezel = null; adj.dirty = true; }
   else if (k === "Delete" || k === "Backspace") { freeUnit(s); adj.learn = null; adj.dirty = true; adjNote(`${s.id}: unit freed`); }
@@ -1593,7 +1597,7 @@ addEventListener("pointermove", e => {
   const d = adj.drag;
   if (!d) return;
   const dpr = devicePixelRatio || 1;
-  d.s.auto = false; adj.dirty = true;
+  handPlaced();
   d.s.x = Math.round(d.x + (e.clientX - d.cx) * dpr); d.s.y = Math.round(d.y + (e.clientY - d.cy) * dpr);
   place();
 });
@@ -1601,7 +1605,7 @@ addEventListener("pointerup", () => (adj.drag = null));
 addEventListener("wheel", e => {
   if (!ADJUST) return;
   const s = SCREENS[adj.sel];
-  s.auto = false; adj.dirty = true;
+  handPlaced();
   s.size = Math.max(50, s.size + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 1 : 10));
   place();
 }, { passive: true });
@@ -1625,7 +1629,7 @@ function drawAdjust(sid) {
   else mid = "";
   const keys = sel && !L ? `<div class="keys">drag or arrows: move (Shift ×10) · + − or wheel: size<br>
     Ctrl+arrows: snap to edge (+Shift: all) · A: line up<br>
-    F: fit (Shift+F: all) · fitted: V up/down · H across<br>
+    F: fit all · fitted: V up/down · H across<br>
     PgUp/PgDn: fitted size · [ ]: OSB spread · , .: OSB inset<br>
     B: Cougar spacing · Tab: next · Delete: free unit · T: teach<br>Enter: save · Esc: leave without saving</div>` : "";
   const fresh = adj.note && performance.now() - adj.noteT < 5000;
