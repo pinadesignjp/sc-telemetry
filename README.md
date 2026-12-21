@@ -220,7 +220,7 @@ pages on the Stream Deck XL. Setting up keys, your own icons, pages, the Alerts 
 - Not in the telemetry: power levels (only on/off), pitch / roll, radar contacts, ammo, weapon heat, targets.
   Doors are one state for the whole ship. Pages and keys never fake data: missing values show "—".
 - In the main menu and loading screens the game now keeps sending frames; the pages may show the last values
-  there until you spawn (better menu handling is planned for 0.8.1).
+  there until you spawn (better menu handling is planned for a later version).
 - Key presses go to Star Citizen only while it's the foreground window.
 - Automatic Stream Deck page switching needs the bundled profile, so for now only on the Stream Deck XL.
 - MFD units with their own screens are untested (see above).
