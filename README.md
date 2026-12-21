@@ -135,6 +135,9 @@ Square MFD pages for real MFD hardware or any spare display. Each MFD screen has
   toggles the flight assists. **QT** (quantum travel) comes up when you calibrate or jump: drive spool,
   calibration, destination, the jump countdown, then the drop and the drive's cooldown, with the nav computer
   working through each step.
+  **Jump points:** at a gateway, QT goes to a calm **JUMP POINT** standby; when the wormhole pulls you in it
+  plays the transit — aperture, corridor, breakout — with the time remaining estimated from your own past
+  transits on that route. A transit that throws you out is logged as one.
 - **Systems:** **PWR** (power systems), **WPN** (weapons, decoys, noise, gimbals), **ALRT** (the ship's
   warning lights), **BIO** (health, oxygen, food and water with time-to-low; comes up when you stand up) and
   **GND** (ground under track: what's under and behind you while you land — comes up on approach).
@@ -143,6 +146,8 @@ Square MFD pages for real MFD hardware or any spare display. Each MFD screen has
 <img src="docs/images/mfd-atmo.jpg" alt="The ATMO page: altitude tape, flight path angle, speed, G load and boost" width="58%">
 <img src="docs/images/mfd-gnd.jpg" alt="The GND page: the ground profile behind the ship and TAIL CLEAR" width="32%">
 </p>
+
+<img src="docs/images/mfd-jump-point.gif" alt="The QT page through a jump point transit, Stanton to Pyro: standby at the gateway, aperture, corridor (sped up), breakout, transit complete" width="420">
 
 The buttons around the screen are the MFD's own buttons (OSBs). Press them on a real MFD unit, or click / tap
 them on screen.
