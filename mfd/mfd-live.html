@@ -1390,10 +1390,25 @@ const JP_NOISE = ["DIMENSIONAL BOUNDARY · FLUX", "FRAME REFERENCE LOST", "CAUSA
   "DEAD RECKONING ENGAGED", "MANIFOLD CURVATURE +{n}", "STAR CATALOG · NO MATCH", "CHRONOMETER SKEW {n} MS", "PATH BRANCH {h} REJECTED",
   "FIELD GEOMETRY UNSTABLE", "BISECTING CORRIDOR {h}", "LOCAL METRIC · NON-EUCLIDEAN", "ECHO RETURN · SELF", "TIDAL SHEAR · {side}"];
 const jp = { run: null, prev: null, plateau: 0, approach: false, bags: {}, eq: { t: 0, lvl: new Array(18).fill(0), pk: new Array(18).fill(0) } };
-const jpRoute = id => (String(id).replace(/^RR_JP_/, "").match(/[A-Z][a-z]+/g) || []).map(x => x.toUpperCase());
+// The route comes from the names the game shows: the ids can carry other system names (in 5.0 the Nyx-Stanton
+// gateways are RR_JP_NyxCastra "Stanton Gateway" and RR_JP_StantonMagnus "Nyx Gateway"). The id only if a name is missing.
+const jpName = (s, cut) => String(s || "").replace(cut, "").trim().toUpperCase();
+function jpRoute(h) {
+  const last = h.length ? h[h.length - 1] : {};
+  const ids = (String(last.id || "").replace(/^RR_JP_/, "").match(/[A-Z][a-z]+/g) || []).map(x => x.toUpperCase());
+  return [jpName(h.length ? h[0].display_name : "", / system$/i) || ids[0], jpName(last.display_name, / gateway$/i) || ids[1]];
+}
 const jpKey = (a, b) => [a, b].sort().join("-");
-function jpCases(key) { const all = store.get(JP_CASES, null) || JP_SEED; return (all[key] || []).filter(c => !c.failed).slice(-10); }
-function jpSave(key, c) { const all = store.get(JP_CASES, null) || JSON.parse(JSON.stringify(JP_SEED)); (all[key] = all[key] || []).push(c); store.set(JP_CASES, all); }
+const JP_KEY_ALIAS = { "CASTRA-NYX": "NYX-STANTON", "MAGNUS-STANTON": "NYX-STANTON" };   // cases filed under the ids' names
+function jpAll() {
+  const all = store.get(JP_CASES, null) || JSON.parse(JSON.stringify(JP_SEED));
+  let moved = false;
+  for (const [old, k] of Object.entries(JP_KEY_ALIAS)) if (all[old]) { (all[k] = all[k] || []).push(...all[old]); delete all[old]; moved = true; }
+  if (moved) store.set(JP_CASES, all);
+  return all;
+}
+function jpCases(key) { return (jpAll()[key] || []).filter(c => !c.failed).slice(-10); }
+function jpSave(key, c) { const all = jpAll(); (all[key] = all[key] || []).push(c); store.set(JP_CASES, all); }
 function jpDraw(k) {                           // shuffled advisories: never the same order, no immediate repeat
   const b = jp.bags[k] || (jp.bags[k] = { q: [], last: "" });
   if (!b.q.length) { b.q = JP_ADV[k].slice().sort(() => Math.random() - .5); if (b.q[0] === b.last) b.q.push(b.q.shift()); }
@@ -1415,7 +1430,7 @@ function trackJP() {                           // every frame, whichever page is
   if (!r || r.exit) {
     if (gm >= 150 && (!p || p.g < 150)) jp.plateau = now;
     if (p && gm >= 150 && gm === p.g && spd === p.spd) {
-      const [from = "—", to = "—"] = jpRoute(id);
+      const [from = "—", to = "—"] = jpRoute(h);
       r = jp.run = { t0: jp.plateau || now, spd, fuel0: qf * 100, sys0: sys, place0: place, from, to, key: jpKey(from, to),
         cases: jpCases(jpKey(from, to)), peg: null, flip: null, exit: null, shear: [], bursts: [], csr: [], nav: [], nextNoise: 0 };
       jpLog(r, r.t0, "APERTURE LOCK", "warn"); jpLog(r, r.t0 + 1.4, "TIDAL SHEAR RISING", "warn"); jpLog(r, r.t0 + 3, "FIELD CHARGE · HOLD", "warn");
@@ -1484,7 +1499,7 @@ function jpPage(sid) {
   const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const gm = +V("flight.instruments.g_meter.current") || 0, spd = +V("flight.instruments.speed") || 0, qf = (+V("flight.instruments.quantum_fuel") || 0) * 100;
   const hh = g("actor.state.location.hierarchy") || [], idNow = hh.length ? String(hh[hh.length - 1].id || "") : "";
-  const [from = "—", to = "—"] = r ? [r.from, r.to] : jpRoute(idNow), key = jpKey(from, to);
+  const [from = "—", to = "—"] = r ? [r.from, r.to] : jpRoute(hh), key = jpKey(from, to);
   const cases = r ? r.cases : jpCases(key), mean = cases.length ? cases.reduce((s, c) => s + c.dur, 0) / cases.length : null;
   const mfuel = cases.length ? cases.reduce((s, c) => s + c.fuel, 0) / cases.length : null;
   const loc = hh.map(x => (x.display_name || "").toUpperCase()).slice(-2);
