@@ -267,6 +267,8 @@
   .tick { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid var(--fg); border-radius: 50%; }
   .tick.done { background: var(--ok); border-color: var(--ok); }
   .tick.next { width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 5px solid var(--minor); animation: blink .5s steps(1) infinite; }
+  .tick.rk { border-radius: 3px; } .tick.skip { border-color: var(--faint); }
+  .rklab { position: absolute; transform: translate(-50%, -50%); font-size: 13px; color: var(--dim); white-space: nowrap; }
   /* The panel redraws ~15x/s with new elements, so a CSS blink would restart every 66 ms and never reach its
      "off" half. Every blink is started at the same point of one shared clock instead (--blink-at, set before each
      redraw), so it runs on through the redraws. */
@@ -322,12 +324,13 @@ function fromHub(win) {   // screens without x / y / size are fitted to the wind
     const placed = [s.x, s.y, s.size].every(v => typeof v === "number" && isFinite(v)) && s.size > 0;
     const okMap = Array.isArray(s.map) && s.map.length === 20 && s.map.every(b => Number.isInteger(b));
     const okBezel = s.bezel && typeof s.bezel.inset === "number" && typeof s.bezel.spread === "number";
+    const okRock = Array.isArray(s.rockers) && s.rockers.length === 8 && s.rockers.every(b => b === null || Number.isInteger(b));
     // device: text in the gamepad id ("" = no unit); pad: the pad slot, only when two units share an id;
     // map: button index for OSB 1..20 (units taught in adjust mode; without it, button n = OSB n)
     return { id: String(s.id || `${s.set}${i + 1}`), set: s.set, home: s.home, auto: !placed,
              x: placed ? s.x : 0, y: placed ? s.y : 0, size: placed ? s.size : 0,
              device: s.device == null ? SETS[s.set].device : String(s.device),
-             pad: Number.isInteger(s.pad) ? s.pad : null, map: okMap ? s.map : null,
+             pad: Number.isInteger(s.pad) ? s.pad : null, map: okMap ? s.map : null, rockers: okRock ? s.rockers : null,
              bezel: okBezel ? { inset: s.bezel.inset, spread: s.bezel.spread } : null };
   });
 }
@@ -400,6 +403,13 @@ const TOOLS_STEPS = [0, 1, 3, 5, 10, 15, 20, 30, 45, 60];   // minutes TMR + / �
 const TOOLS_DEFAULT_MIN = 5;  // UP/DN switching to a countdown before any time was picked
 const TOOLS_WARN_S = 10;      // countdown amber for its last seconds, red once past zero
 const TOOLS_IDLE_S = 20;      // the popup closes this long after its last key press (0 = stays until CLOSE)
+// Rockers / dials: up to four per unit, one in each corner (Cougar: GAIN top left, SYM top right, BRT bottom left,
+// CON bottom right), each with an up and a down button. Taught in adjust mode (R); a knob that clicks counts too.
+const ROCKERS = [["TL", 1], ["TL", -1], ["TR", 1], ["TR", -1], ["BL", 1], ["BL", -1], ["BR", 1], ["BR", -1]];   // slot order
+const ROCKER_NAME = { TL: "top-left", TR: "top-right", BL: "bottom-left", BR: "bottom-right" };
+const ROCKER_COUGAR = { TL: "GAIN", TR: "SYM", BL: "BRT", BR: "CON" };
+const ROCKER_REPEAT = [500, 250];   // ms: held down, it repeats after the first value, then every second value
+const BRIGHT_MIN = 0.2, BRIGHT_STEP = 0.1;   // bottom-left rocker: the screen's brightness (1 = full)
 const STD_RATE = 3;           // turn coordinator: standard-rate turn, deg/s (2-minute 360)
 const STD_TILT = 20;          // wing tilt (deg) that marks a standard-rate turn
 const TURN_WINDOW_MS = 600;   // heading history used for the turn rate
@@ -810,6 +820,7 @@ for (const s of SCREENS) Object.assign(sv[s.id], {
   gndAuto: store.get(SCREEN_KEY(s.id) + "gndAuto", store.get("terrain.auto", true)),   // was one switch per window
   bioAuto: store.get(SCREEN_KEY(s.id) + "bioAuto", true),
   fltPin: store.get(SCREEN_KEY(s.id) + "fltPin", null),
+  bright: store.get(SCREEN_KEY(s.id) + "bright", 1),
 });
 function setScreen(sid, key, value) { sv[sid][key] = value; store.set(SCREEN_KEY(sid) + key, value); }
 const co = { muted: store.get("callouts.muted", false), off: store.get("callouts.offsets", {}), done: new Set(),
@@ -1697,15 +1708,19 @@ function countdown(t) {                        // what a countdown shows: text, 
   return { text: left >= 0 ? fmtT(Math.ceil(left)) : "+" + fmtT(-left), frac: Math.max(0, Math.min(1, left / t.target)),
            cls: left < 0 ? "over" : left <= TOOLS_WARN_S ? "warn" : "" };
 }
-function toolsStep(dir) {                      // TMR + / −: next / previous time in TOOLS_STEPS (0 = count up)
+function toolsStep(dir) {                      // TMR + / − or the rocker: next / previous time in TOOLS_STEPS (0 = count up)
   const t = timerOf(TOOLS_SW);
   if (!t) return null;
-  const cur = (t.target || 0) / 60;
+  // presses faster than the hub's answer (a held rocker) step on from the last one sent, not from the old value
+  const p = st.toolsPend, cur = (p && performance.now() - p.t < 1000 ? p.v : t.target || 0) / 60;
   const next = dir > 0 ? TOOLS_STEPS.find(m => m > cur + 1e-6) : [...TOOLS_STEPS].reverse().find(m => m < cur - 1e-6);
   if (next == null) return null;
   if (next) st.toolsMin = next;
+  st.toolsPend = { v: next * 60, t: performance.now() };
   return `hub:${TOOLS_SW}.target@${next * 60}`;
 }
+const hasRocker = (sid, pos) => { const r = scr(sid).rockers, i = ROCKERS.findIndex(([p]) => p === pos);
+                                  return !!(r && r[i] != null && r[i + 1] != null); };
 st.toolsMin = TOOLS_DEFAULT_MIN;               // last countdown time picked (UP/DN goes back to it)
 const toolsClose = sid => { sv[sid].tools = false; };
 const toolsUse = sid => { sv[sid].toolsT = performance.now(); };
@@ -1746,13 +1761,14 @@ function toolsPanel(sid) {                     // rows line up with their keys o
   const fl = f && f.elapsed != null
     ? `<b class="big ${f.running ? "ok" : ""}">${fmtT(f.elapsed)}</b><span>${f.running ? "since take-off" : "last flight"}</span>`
     : `<b class="big none">–:––</b><span>no flight yet · starts on take-off</span>`;
+  const setBy = hasRocker(sid, "BR") ? "rocker" : "TMR + / −";
   let tm;
   if (t.target) {
     const c = countdown(t);
     tm = `<b class="big ${c.cls}">${c.text}</b><div class="bar ${c.cls}"><i style="width:${(c.frac * 100).toFixed(1)}%"></i></div>
-          <span>COUNTDOWN ${fmtT(t.target)} · ${t.running ? "running" : t.elapsed > 0 ? "stopped" : "ready"} · TMR + / − sets it</span>`;
+          <span>COUNTDOWN ${fmtT(t.target)} · ${t.running ? "running" : t.elapsed > 0 ? "stopped" : "ready"} · ${setBy} sets it</span>`;
   } else {
-    tm = `<b class="big">${fmtT(t.elapsed)}</b><span>COUNT UP · ${t.running ? "running" : t.elapsed > 0 ? "stopped" : "ready"} · TMR + for a countdown</span>`;
+    tm = `<b class="big">${fmtT(t.elapsed)}</b><span>COUNT UP · ${t.running ? "running" : t.elapsed > 0 ? "stopped" : "ready"} · ${setBy} up for a countdown</span>`;
   }
   const mid = (y(7) + y(8)) / 2;
   return `<div class="tools"><div class="hd">PILOT TOOLS</div>
@@ -1762,6 +1778,20 @@ function toolsPanel(sid) {                     // rows line up with their keys o
     <div class="row later" style="top:${(y(10) - 26).toFixed(0)}px"><em>LANDING POPUP</em><span>BANNER · setting comes with the landing grades</span></div>
   </div>`;
 }
+
+// ===== rockers / dials =====
+function rocker(sid, slot) {                   // one step of a taught rocker (a press, or a repeat while held)
+  const [pos, d] = ROCKERS[slot], w = sv[sid];
+  if (pos === "BL") {                          // brightness of this screen
+    const b = Math.round(Math.min(1, Math.max(BRIGHT_MIN, (w.bright || 1) + d * BRIGHT_STEP)) * 100) / 100;
+    setScreen(sid, "bright", b);
+    toast[sid] = { text: `BRIGHTNESS ${Math.round(b * 100)}%`, ok: true, t: performance.now() };
+  } else if (pos === "BR" && w.tools) {        // tools popup open: the countdown time
+    toolsUse(sid);
+    send(toolsStep(d), sid);
+  }
+}
+const rockHeld = {};                           // "screen:slot" -> {since, next}: repeat while held
 
 // ===== render =====
 function osbPlace(k, b) {
@@ -1783,7 +1813,10 @@ const osbsOf = sid => {
   setOf(sid).tabs.forEach((nm, i) => (o[i + 1] = nm && { label: TAB_LABEL[nm] || nm, sel: page === nm, tab: nm }));
   for (let k = 6; k <= 20; k++) o[k] = map[k] || null;
   if (toolsOn(sid)) {
-    if (sv[sid].tools) for (let k = 6; k <= 20; k++) o[k] = TOOLS_KEYS[k] || null;   // the popup's keys replace the page's
+    if (sv[sid].tools) {                         // the popup's keys replace the page's
+      for (let k = 6; k <= 20; k++) o[k] = TOOLS_KEYS[k] || null;
+      if (hasRocker(sid, "BR")) o[7] = o[8] = null;   // the bottom-right rocker sets the time instead
+    }
     else if (!o[TOOLS_OSB]) o[TOOLS_OSB] = TOOLS_KEY;
   }
   return o;
@@ -1812,6 +1845,7 @@ function drawScreen(sid) {
   html += `<div class="content">${annStrip(sid)}${ov ? `<div class="overlay">${ov}</div>` : BODY[page](sid)}${
     tt ? `<div class="toast ${tt.ok ? "good" : ""}">${tt.text}</div>` : ""}</div>${w.tools ? toolsPanel(sid) : ""}`;
   box(sid).innerHTML = html;
+  box(sid).style.filter = w.bright < 1 ? `brightness(${w.bright})` : "";
 }
 function draw() {
   for (const s of SCREENS) ADJUST ? drawAdjust(s.id) : drawScreen(s.id);
@@ -1894,6 +1928,12 @@ function pollPads() {
         if (now[bi]) held[s.id].add(k);
         if (now[bi] && !was[bi]) press(s.id, k);
       }
+      if (s.rockers) s.rockers.forEach((bi, slot) => {
+        const key = s.id + ":" + slot, t = performance.now();
+        if (bi == null || !now[bi]) { delete rockHeld[key]; return; }
+        if (!was[bi]) { rockHeld[key] = { next: t + ROCKER_REPEAT[0] }; rocker(s.id, slot); }
+        else if (rockHeld[key] && t >= rockHeld[key].next) { rockHeld[key].next = t + ROCKER_REPEAT[1]; rocker(s.id, slot); }
+      });
     }
   }
 }
@@ -1907,15 +1947,45 @@ const adj = { sel: 0, learn: null, note: "", warn: false, noteT: 0, saving: null
 const adjNote = (text, warn) => Object.assign(adj, { note: text, warn: !!warn, noteT: performance.now() });
 const shortDev = id => String(id).replace(/\s*\(.*$/, "") || String(id);
 const noAdjustUrl = () => { const u = new URL(location.href); u.searchParams.delete("adjust"); return u.toString(); };
-function freeUnit(s) { s.device = ""; s.pad = null; s.map = null; }
-function startLearn(s, p) { adj.learn = { sid: s.id, id: p.id, index: p.index, map: [] }; adj.sel = SCREENS.indexOf(s); }
+function freeUnit(s) { s.device = ""; s.pad = null; s.map = null; s.rockers = null; }
+// Teaching: 20 OSBs clockwise, then the rockers (8 slots, ROCKERS order; S skips one). R teaches the rockers only.
+function startLearn(s, p, rockOnly) {
+  adj.learn = { sid: s.id, id: p.id, index: p.index, map: [], rock: rockOnly ? [] : null };
+  adj.sel = SCREENS.indexOf(s);
+}
+const rockerLabel = i => { const [pos, d] = ROCKERS[i]; return `${ROCKER_NAME[pos]} ${d > 0 ? "UP" : "DOWN"}`; };
+function rockerDone(L) {
+  const s = scr(L.sid);
+  s.rockers = L.rock.some(b => b != null) ? L.rock : null;
+  adj.learn = null; adj.dirty = true;
+  const n = L.rock.filter(b => b != null).length / 2;
+  adjNote(n ? `rockers learned (${n % 1 ? n.toFixed(1) : n} of 4)` : "no rockers taught");
+}
+function rockerSkip() {
+  const L = adj.learn;
+  if (!L || !L.rock) return false;
+  L.rock.push(null);
+  if (L.rock.length === 8) rockerDone(L);
+  return true;
+}
 function adjustPad(p, bi) {
   if (adj.learn) {                                       // teaching: one OSB after another, clockwise from top-left
     const L = adj.learn;
     if (p.id !== L.id || p.index !== L.index) { adjNote("finish teaching the other unit first (Esc stops)", true); return; }
+    if (L.rock) {                                        // the rockers, after the OSBs (or alone with R)
+      const s = scr(L.sid), osbs = L.map.length === 20 ? L.map : s.map || [...Array(20).keys()];
+      if (osbs.includes(bi)) { adjNote(`that button is OSB ${osbs.indexOf(bi) + 1} - press a rocker, or S to skip`, true); return; }
+      if (L.rock.includes(bi)) { adjNote(`that button is already ${rockerLabel(L.rock.indexOf(bi))}`, true); return; }
+      L.rock.push(bi);
+      if (L.rock.length === 8) rockerDone(L);
+      return;
+    }
     if (L.map.includes(bi)) { adjNote(`that button is already OSB ${L.map.indexOf(bi) + 1}`, true); return; }
     L.map.push(bi);
-    if (L.map.length === 20) { scr(L.sid).map = L.map; adj.learn = null; adj.dirty = true; adjNote("all 20 buttons learned"); }
+    if (L.map.length === 20) {
+      scr(L.sid).map = L.map; adj.dirty = true; L.rock = [];
+      adjNote("all 20 buttons learned - now the rockers (S skips one, Esc stops)");
+    }
     return;
   }
   const sel = SCREENS[adj.sel], owner = SCREENS.find(s => padMatches(s, p));
@@ -1930,7 +2000,7 @@ function adjustPad(p, bi) {
   else adjNote(`${target.id}: ${shortDev(p.id)} claimed (wrong unit? Delete frees it)`);
   target.device = p.id;
   target.pad = pads().filter(o => o.id === p.id).length > 1 ? p.index : null;   // identical units: remember the slot
-  target.map = null;
+  target.map = null; target.rockers = null;
   adj.sel = SCREENS.indexOf(target); adj.dirty = true;
   if (!KNOWN_20(p.id)) startLearn(target, p);
 }
@@ -1949,6 +2019,7 @@ function saveLayout() {
     if (!s.auto) Object.assign(o, { x: Math.round(s.x), y: Math.round(s.y), size: Math.round(s.size) });
     if (s.pad != null) o.pad = s.pad;
     if (s.map) o.map = s.map;
+    if (s.rockers) o.rockers = s.rockers;
     if (s.bezel) o.bezel = s.bezel;
     return o;
   });
@@ -2024,8 +2095,16 @@ addEventListener("keydown", e => {
     const p = pads().find(x => padMatches(s, x));
     p ? startLearn(s, p) : adjNote("claim a unit first (press any of its buttons)", true);
   }
+  else if (k === "r" || k === "R") {
+    const p = pads().find(x => padMatches(s, x));
+    p ? startLearn(s, p, true) : adjNote("claim a unit first (press any of its buttons)", true);
+  }
+  else if ((k === "s" || k === "S" || k === " ") && adj.learn && adj.learn.rock) rockerSkip();
   else if (k === "Enter") saveLayout();
-  else if (k === "Escape") { if (adj.learn) { adj.learn = null; adjNote("teaching stopped"); } else location.replace(noAdjustUrl()); }
+  else if (k === "Escape") {
+    if (adj.learn) { adjNote(adj.learn.rock ? "rocker teaching stopped - rockers unchanged" : "teaching stopped"); adj.learn = null; }
+    else location.replace(noAdjustUrl());
+  }
   else return;
   e.preventDefault();
   place();
@@ -2056,16 +2135,30 @@ function drawAdjust(sid) {
   const s = scr(sid), i = SCREENS.indexOf(s), sel = i === adj.sel, b = bezelOf(s), L = adj.learn && adj.learn.sid === sid ? adj.learn : null;
   let ticks = "";                                        // drawn last, over the panel's background
   for (let k = 1; k <= 20; k++) {
-    const [x, y] = osbPoint(k, b), cls = L ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
+    const [x, y] = osbPoint(k, b), cls = L && !L.rock ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
     ticks += `<div class="tick ${cls}" style="left:${x}px;top:${y}px"></div>`;
   }
+  const R = L && L.rock, rk = R || s.rockers || [];   // rockers: two marks per corner (up above, down below)
+  const corner = { TL: [52, 52], TR: [S - 52, 52], BL: [52, S - 52], BR: [S - 52, S - 52] };
+  ROCKERS.forEach(([pos, d], j) => {
+    const [cx, cy] = corner[pos], y = cy - d * 16;
+    const cls = R ? (j < R.length ? (R[j] == null ? "skip" : "done") : j === R.length ? "next" : "") : rk[j] != null ? "done" : "skip";
+    if (R || s.rockers) ticks += `<div class="tick rk ${cls}" style="left:${cx}px;top:${y}px"></div>`;
+  });
+  if (R) for (const [pos, [cx, cy]] of Object.entries(corner))
+    ticks += `<div class="rklab" style="left:${cx}px;top:${cy + (cy < S / 2 ? 46 : -46)}px">${ROCKER_COUGAR[pos]}?</div>`;
   const via = s.device ? pads().find(x => padMatches(s, x)) : null;   // the connected unit: read directly or by the browser
-  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
+  const nRock = s.rockers ? s.rockers.filter(b => b != null).length / 2 : 0;
+  const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}${
+    nRock ? ` · ${Math.ceil(nRock)} rocker${nRock > 1 ? "s" : ""}` : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
                         : `<span class="warn">no unit</span>`;
   const where = s.auto ? `fitted · ${FIT.v} · ${FIT.h}${FIT.scale < 1 ? " · " + Math.round(FIT.scale * 100) + "%" : ""} · size ${Math.round(s.size)}`
                        : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
   let mid;
-  if (L) mid = `<div class="big">Press the flashing button<br>(OSB ${L.map.length + 1} of 20)</div>
+  if (L && L.rock) { const [pos] = ROCKERS[L.rock.length];
+    mid = `<div class="big">Press the <b>${rockerLabel(L.rock.length)}</b><br>rocker / dial (${L.rock.length + 1} of 8)</div>
+    <div class="keys">${ROCKER_COUGAR[pos]} on a Cougar · S or Space: this unit has none there · Esc stops</div>`; }
+  else if (L) mid = `<div class="big">Press the flashing button<br>(OSB ${L.map.length + 1} of 20)</div>
     <div class="keys">clockwise from top-left · Esc stops</div>`;
   else if (!s.device && sel) mid = `<div class="big">Press any button on the<br>MFD around this screen</div>`;
   else if (!s.device) mid = `<div class="dim">select this screen (click or Tab),<br>then press a button on its MFD</div>`;
@@ -2074,7 +2167,7 @@ function drawAdjust(sid) {
     Ctrl+arrows: snap to edge (+Shift: all) · A: line up<br>
     F: fit all · fitted: V up/down · H across<br>
     PgUp/PgDn: fitted size · [ ]: OSB spread · , .: OSB inset<br>
-    B: Cougar spacing · Tab: next · Delete: free unit · T: teach<br>Enter: save · Esc: leave without saving</div>` : "";
+    B: Cougar spacing · Tab: next · Delete: free unit · T: teach · R: rockers<br>Enter: save · Esc: leave without saving</div>` : "";
   const fresh = adj.note && performance.now() - adj.noteT < 5000;
   const status = (fresh && sel ? `<div class="${adj.warn ? "warn" : "ok"}" style="font-size:19px">${adj.note}</div>` : "")
     + (sel && !pads().length ? `<div class="warn" style="font-size:18px">no MFD units seen yet - press any MFD button once</div>` : "")

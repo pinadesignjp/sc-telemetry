@@ -23,10 +23,11 @@ For testers with MFD units that have their own displays (for example WinWing or 
 1. Setup → **Adjust** on one window. Click the window once (keyboard focus).
 2. Drag / arrow keys / mouse wheel until the square sits in the visible area of the MFD; the rings show where the button labels will land. `[ ]` changes the spacing of the 5 buttons on each side, `, .` moves them in / out from the edge.
 3. Press any button on **that** MFD: it's linked. Because it isn't a Cougar, teaching starts: press the button under the **flashing ring**, 20 times, clockwise from the top-left. The unit line on the screen ends in **direct** (the app reads it) or **browser**.
-4. **Enter** saves (Esc cancels).
-5. Same for the other window.
+4. Then the **rockers / dials** in the corners: up, then down, top-left, top-right, bottom-left, bottom-right (the flashing square shows which). **S** (or Space) skips a corner your unit doesn't have; **R** teaches them again later on their own (also on Cougars). To try them: the bottom-left one dims / brightens that screen; on the left MFD, OSB 11 opens the pilot tools and the bottom-right one sets the countdown.
+5. **Enter** saves (Esc cancels).
+6. Same for the other window.
 - If you change **Read MFD buttons directly** after linking two units **with the same id**, link them again here (their slot numbers change).
-- **Send back:** did linking and all 20 presses work? Did any button not register, or register twice? Could the rings be lined up with the real buttons? The final values shown on the screen (size, OSB inset, spread): they can become the defaults for your model.
+- **Send back:** did linking and all 20 presses work? Did any button not register, or register twice? Which corners does your unit have rockers or dials in, do they click (one press per step) or turn smoothly, and did each up / down register? Could the rings be lined up with the real buttons? The final values shown on the screen (size, OSB inset, spread): they can become the defaults for your model.
 
 ## 4. Use it
 1. Press the top-row buttons on each MFD: the page should change on **that** MFD only.

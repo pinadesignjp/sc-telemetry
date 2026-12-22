@@ -543,6 +543,16 @@ def clean_screen(d):
             if not isinstance(m, list) or len(m) != 20 or len(set(m)) != 20:
                 raise ValueError
             out["map"] = [_num(b, 0, 127, True) for b in m]
+        if d.get("rockers") is not None:                        # the four corner rockers / dials, up and down
+            r = d["rockers"]
+            if not isinstance(r, list) or len(r) != 8:
+                raise ValueError
+            r = [None if b is None else _num(b, 0, 255, True) for b in r]
+            taken = [b for b in r if b is not None]
+            if len(set(taken)) != len(taken):
+                raise ValueError
+            if taken:
+                out["rockers"] = r
         if d.get("bezel") is not None:
             b = d["bezel"]
             if not isinstance(b, dict):

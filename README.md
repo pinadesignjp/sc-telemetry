@@ -173,7 +173,11 @@ Cockpit windows → **Setup**:
      **H** spreads them out or keeps them together (centre, left, right), **PgUp / PgDn** sets their size;
    - **press any button on the MFD around each screen** to link that unit to it;
    - an MFD that isn't a Thrustmaster Cougar is taught once: press the button under the flashing ring,
-     20 times, clockwise from the top-left;
+     20 times, clockwise from the top-left, then its rockers / dials (below);
+   - **R** teaches the rockers or dials in the corners (on a Cougar: GAIN, SYM, BRT, CON): up, then down,
+     top-left, top-right, bottom-left, bottom-right; **S** skips a corner the unit doesn't have. The
+     bottom-left one sets that screen's brightness, the bottom-right one the countdown in the pilot tools
+     (OSB 11 on the left MFD). Dials that click work; dials that report as an axis don't;
    - **[ ]** and **, .** move the button labels to match your bezel;
    - **Enter** saves, **Esc** cancels.
 3. **Open** (or START / DEMO with the tick box on) opens every window on its display.
