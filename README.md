@@ -145,6 +145,15 @@ Square MFD pages for real MFD hardware or any spare display. Each MFD screen has
 - **Systems:** **PWR** (power systems), **WPN** (weapons, decoys, noise, gimbals), **ALRT** (the ship's
   warning lights), **BIO** (health, oxygen, food and water with time-to-low; comes up when you stand up) and
   **GND** (ground under track: what's under and behind you while you land — comes up on approach).
+- **Pilot tools:** the bottom-right button of every systems page, **TOOLS**, opens a timer panel over the
+  page: your **flight time** (starts on take-off, stops on landing) and a **stopwatch or countdown** — START /
+  STOP, RESET, UP/DN, and TMR + / − for the countdown time (1 to 60 minutes). The countdown drains a bar, turns
+  amber for its last 10 seconds and red once it's past zero; the **Timer at zero** sound (Sounds list) plays at
+  zero once you give it a WAV. Closed, the TOOLS button shows the running time. Same timer as the Stream Deck's
+  first stopwatch key.
+- **Rockers / dials** in the corners of the unit: the bottom-left one (BRT on a Cougar) sets that screen's
+  brightness, the bottom-right one (CON) the countdown time while the pilot tools are open. Cougars work as they
+  are; other units are taught once in adjust mode (below).
 
 <p>
 <img src="docs/images/mfd-atmo.jpg" alt="The ATMO page: altitude tape, flight path angle, speed, G load and boost" width="58%">
@@ -152,6 +161,7 @@ Square MFD pages for real MFD hardware or any spare display. Each MFD screen has
 </p>
 
 <img src="docs/images/mfd-jump-point.gif" alt="The QT page through a jump point transit, Stanton to Pyro: standby at the gateway, aperture, corridor (sped up), breakout, transit complete" width="420">
+<img src="docs/images/mfd-pilot-tools.png" alt="Pilot tools over the systems page: flight time 18:20 running, a 5-minute countdown at 3:12 with its bar draining" width="360">
 
 The buttons around the screen are the MFD's own buttons (OSBs). Press them on a real MFD unit, or click / tap
 them on screen.

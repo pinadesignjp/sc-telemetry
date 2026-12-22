@@ -17,7 +17,7 @@ These parts are **not** covered by the GPL:
 
 - **Images in docs/images/:**
   - the screenshots (app.png, key-settings.png, alert-bridge-offline.png, cockpit-windows.png,
-    adjust-mode.png, sounds.png, settings.png, mfd-jump-point.gif) are licensed under Creative Commons Attribution 4.0
+    adjust-mode.png, sounds.png, settings.png, mfd-jump-point.gif, mfd-pilot-tools.png) are licensed under Creative Commons Attribution 4.0
     (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), credit "pinadesign";
   - the photos (deck.jpg, hero.jpg, mfd-pair-approach.jpg, mfd-atmo.jpg, mfd-gnd.jpg, deck-xl.jpg) are
     (c) 2026 pinadesign, all rights reserved. They show the author's own designs: the PD Link Stream Deck
