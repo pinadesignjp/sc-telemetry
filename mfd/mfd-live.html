@@ -408,6 +408,8 @@ const TOOLS_IDLE_S = 20;      // the popup closes this long after its last key p
 const ROCKERS = [["TL", 1], ["TL", -1], ["TR", 1], ["TR", -1], ["BL", 1], ["BL", -1], ["BR", 1], ["BR", -1]];   // slot order
 const ROCKER_NAME = { TL: "top-left", TR: "top-right", BL: "bottom-left", BR: "bottom-right" };
 const ROCKER_COUGAR = { TL: "GAIN", TR: "SYM", BL: "BRT", BR: "CON" };
+const COUGAR_ROCKERS = [26, 27, 20, 21, 24, 25, 22, 23];   // Cougar button indices in ROCKERS order (buttons 27/28 GAIN,
+                                                           // 21/22 SYM, 25/26 BRT, 23/24 CON); used until R teaches others
 const ROCKER_REPEAT = [500, 250];   // ms: held down, it repeats after the first value, then every second value
 const BRIGHT_MIN = 0.2, BRIGHT_STEP = 0.1;   // bottom-left rocker: the screen's brightness (1 = full)
 const STD_RATE = 3;           // turn coordinator: standard-rate turn, deg/s (2-minute 360)
@@ -1719,7 +1721,9 @@ function toolsStep(dir) {                      // TMR + / − or the rocker: nex
   st.toolsPend = { v: next * 60, t: performance.now() };
   return `hub:${TOOLS_SW}.target@${next * 60}`;
 }
-const hasRocker = (sid, pos) => { const r = scr(sid).rockers, i = ROCKERS.findIndex(([p]) => p === pos);
+// a screen's rockers: taught ones, else the Cougar's built-in order when a Cougar is linked
+const rockersOf = s => s.rockers || (s.device && KNOWN_20(s.device) ? COUGAR_ROCKERS : null);
+const hasRocker = (sid, pos) => { const r = rockersOf(scr(sid)), i = ROCKERS.findIndex(([p]) => p === pos);
                                   return !!(r && r[i] != null && r[i + 1] != null); };
 st.toolsMin = TOOLS_DEFAULT_MIN;               // last countdown time picked (UP/DN goes back to it)
 const toolsClose = sid => { sv[sid].tools = false; };
@@ -1928,7 +1932,8 @@ function pollPads() {
         if (now[bi]) held[s.id].add(k);
         if (now[bi] && !was[bi]) press(s.id, k);
       }
-      if (s.rockers) s.rockers.forEach((bi, slot) => {
+      const rk = rockersOf(s);
+      if (rk) rk.forEach((bi, slot) => {
         const key = s.id + ":" + slot, t = performance.now();
         if (bi == null || !now[bi]) { delete rockHeld[key]; return; }
         if (!was[bi]) { rockHeld[key] = { next: t + ROCKER_REPEAT[0] }; rocker(s.id, slot); }
@@ -2138,19 +2143,19 @@ function drawAdjust(sid) {
     const [x, y] = osbPoint(k, b), cls = L && !L.rock ? (k <= L.map.length ? "done" : k === L.map.length + 1 ? "next" : "") : "";
     ticks += `<div class="tick ${cls}" style="left:${x}px;top:${y}px"></div>`;
   }
-  const R = L && L.rock, rk = R || s.rockers || [];   // rockers: two marks per corner (up above, down below)
+  const R = L && L.rock, rk = R || rockersOf(s) || [];   // rockers: two marks per corner (up above, down below)
   const corner = { TL: [52, 52], TR: [S - 52, 52], BL: [52, S - 52], BR: [S - 52, S - 52] };
   ROCKERS.forEach(([pos, d], j) => {
     const [cx, cy] = corner[pos], y = cy - d * 16;
     const cls = R ? (j < R.length ? (R[j] == null ? "skip" : "done") : j === R.length ? "next" : "") : rk[j] != null ? "done" : "skip";
-    if (R || s.rockers) ticks += `<div class="tick rk ${cls}" style="left:${cx}px;top:${y}px"></div>`;
+    if (R || rockersOf(s)) ticks += `<div class="tick rk ${cls}" style="left:${cx}px;top:${y}px"></div>`;
   });
   if (R) for (const [pos, [cx, cy]] of Object.entries(corner))
     ticks += `<div class="rklab" style="left:${cx}px;top:${cy + (cy < S / 2 ? 46 : -46)}px">${ROCKER_COUGAR[pos]}?</div>`;
   const via = s.device ? pads().find(x => padMatches(s, x)) : null;   // the connected unit: read directly or by the browser
-  const nRock = s.rockers ? s.rockers.filter(b => b != null).length / 2 : 0;
+  const rks = rockersOf(s), nRock = rks ? rks.filter(b => b != null).length / 2 : 0;
   const unit = s.device ? `<span class="ok">${shortDev(s.device)}${s.pad != null ? " · slot " + s.pad : ""}${s.map ? " · taught" : ""}${
-    nRock ? ` · ${Math.ceil(nRock)} rocker${nRock > 1 ? "s" : ""}` : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
+    nRock ? ` · ${Math.ceil(nRock)} rocker${nRock > 1 ? "s" : ""}${s.rockers ? "" : " (built in)"}` : ""}${via ? (via.direct ? " · direct" : " · browser") : ""}</span>`
                         : `<span class="warn">no unit</span>`;
   const where = s.auto ? `fitted · ${FIT.v} · ${FIT.h}${FIT.scale < 1 ? " · " + Math.round(FIT.scale * 100) + "%" : ""} · size ${Math.round(s.size)}`
                        : `x ${Math.round(s.x)} · y ${Math.round(s.y)} · size ${Math.round(s.size)}`;
